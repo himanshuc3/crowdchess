@@ -54,6 +54,8 @@ export const CandidateSummarySchema = z.object({
   submissionCount: z.number().int().nonnegative(),
 })
 
+export type CandidateSummary = z.infer<typeof CandidateSummarySchema>
+
 export const RoundUpdatedEventSchema = z.object({
   type: z.literal('round.updated'),
   sessionId: z.string().uuid(),
@@ -115,6 +117,8 @@ export const LeaderboardEntrySchema = z.object({
   points: z.number().int().nonnegative(),
   rank: z.number().int().positive(),
 })
+
+export type LeaderboardEntry = z.infer<typeof LeaderboardEntrySchema>
 
 export const LeaderboardUpdatedEventSchema = z.object({
   type: z.literal('leaderboard.updated'),

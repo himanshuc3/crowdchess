@@ -892,3 +892,43 @@ In `apps/web` (React 19 + Vite 6 + Ant Design 5, strict TypeScript):
 - Battle Royale and Chaos appear in the mode list but are disabled until Tasks 21–22.
 - The plan listed a "Switch (options)" for the form; the one real boolean option is what happens when nobody proposes, so that is the switch. The old vote-change option no longer exists.
 - Settings can't be changed after the session starts (there is no edit endpoint); the form says so.
+
+---
+
+## Task 18: Live Dashboard
+
+### Steps Taken
+In `apps/web/src/dashboard/` (installed `react-chessboard` 5.12, which supports React 19):
+1. **`state.ts`**: `DashboardState` and a pure `dashboardReducer` over the shared `WSEvent` types, started from the REST answer (`initialState`). Handles `session.updated`, `game.state` (position, turn, move list), `round.opened/extended/updated/closed`, `move.confirmed`, `leaderboard.updated`; ignores events for another session and updates for a round that isn't the current one; keeps a bounded log; a new REST answer replaces everything derived.
+2. **`ChessBoardView.tsx`**: read-only `react-chessboard` (dragging off, arrows off), green and paper squares from the theme, drawn from the **streamer's** side (opposite of the bot's colour), an arrow for the leading candidate while a round is open and for the last confirmed move after. Wrapped in an error boundary (see Debugging).
+3. **`CandidateList.tsx`**: antd `Table`, moves numbered in the order first proposed, viewers backing each, a `Progress` bar for each move's share of all backers, tags **Leading / Tied / Chosen**, and empty states that depend on whether the round is open.
+4. **`HowToPlay.tsx`**: the chat syntax (`e4`, `Nf3`, `e2e4`, `!move e4`), that viewers act in the chat and not on this page, that the same move adds support, and that each viewer backs one move at a time. Says nothing about voting.
+5. **`SessionControls.tsx`**: status as a coloured tag in words ("Your move", "Viewers are choosing", "Waiting for your challenge on Lichess"…); Pause / Resume / Stop / Start only where the state machine allows them (`availableActions`); **Popconfirm for Pause and Stop** (Stop says it ends the Lichess game and can't be undone); the action in flight shows loading and blocks the others; refusals show the server's message; nothing offered once the session has ended.
+6. **`MoveHistory.tsx`**: score-sheet table, one row per full move, latest move emphasised. **`RoundTimer.tsx`**: antd `Statistic.Countdown` to the round's deadline; restarts from the new deadline and shows "Extra time" when the round is extended; plain text when nothing is counting down.
+7. **`LiveDashboard.tsx`** puts it together in an antd `Row`/`Col` grid (board and moves on the left, session, round and how-to-play on the right, stacking on narrow screens). `DashboardPage` now only loads the session and renders it.
+8. Contracts: exported the `CandidateSummary` and `LeaderboardEntry` types.
+9. Tests: 84 under `src/dashboard` (board 7, candidates 8, how-to-play 4, move history 4, timer 8, controls 21, reducer 17, live dashboard 15) and the page tests updated to the new dashboard; web total 215.
+
+### CLI Commands Executed
+- `pnpm --filter @crowdchess/web add react-chessboard`
+- a throw-away probe test to see what the board renders in jsdom (64 squares, 32 pieces, disabled drag handles) before writing the board tests
+- `pnpm exec vitest run src/dashboard`, `pnpm tsc --noEmit`, `pnpm build` in `apps/web`
+- `pnpm turbo run build test --force`
+
+### What Was Verified
+- **Board:** draws any FEN; follows position changes; read-only (every draggable is `aria-disabled`); orientation from the streamer's side; ignores bad highlight values.
+- **Candidates:** numbering, counts and percentages (`33%`/`50%`/`17%`), Leading vs Tied vs Chosen, no division by zero, empty states, numbers stay with their moves as support shifts.
+- **Controls:** the allowed actions for all 10 statuses; Stop and Pause only fire after confirmation; declining sends nothing; Resume and Start act immediately; busy and error states.
+- **Timer:** counts down, stops at 00:00, restarts on extension, correct messages for no round / closed / confirmed.
+- **Live updates (fake socket):** `game.state` moves the pieces and fills the move list; `session.updated` changes the status and the available controls (Pause becomes Resume; a finished game removes the controls); a **whole round** runs through open → proposals appear and shift → timer ticks → extension → close → chosen move marked → confirmed; events for another session and contract-violating messages are ignored; controls call the right API endpoints.
+- Full `turbo build test --force`.
+
+### Debugging Notes
+- **Real robustness bug found by a test:** `react-chessboard` measures its squares when it animates a position change and **throws if they have no width**. jsdom always gives zero width, but so would a real board inside a hidden or collapsed container, and the exception would have blanked the whole dashboard. The board is now fenced by an error boundary that shows the FEN instead and recovers on the next position change. The jsdom failure became the test for it. `LiveDashboard` has an `animateBoard` prop so tests can switch animation off.
+- Antd's `Popconfirm` doesn't finish closing in jsdom (no CSS), so the "declining does nothing" test asserts the behaviour (no action sent), not the animation.
+- A query for table rows also matched the move-history table; it is now scoped to the round card.
+
+### Learnings
+- **Not seen in a browser** (the Chrome extension isn't connected here), so the layout, colours and animation are untested visually. Task 19 adds a mock backend that replays a round so the dashboard can be looked at without Lichess or YouTube.
+- On a page load mid-game, the REST response doesn't contain the move list or the candidates, so the move history and candidate list start empty until the next event. Task 19 extends the session endpoint to include them and refetches after a reconnect.
+- The dashboard currently holds its state in a component; Task 19 moves it into a shared store.

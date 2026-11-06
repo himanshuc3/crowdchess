@@ -111,9 +111,8 @@ describe('layout and routing', () => {
 describe('dashboard page', () => {
   it('shows the session and game it loaded', async () => {
     renderApp(`/dashboard/${SESSION_ID}`)
-    expect(await screen.findByTestId('session-status')).toHaveTextContent('STREAMER_TURN')
-    expect(screen.getByText('abc12345')).toBeInTheDocument()
-    expect(screen.getByText(GAME.currentFen)).toBeInTheDocument()
+    expect(await screen.findByTestId('session-status')).toHaveTextContent('Your move')
+    expect(screen.getByRole('img', { name: /Chess board/ })).toHaveAttribute('data-fen', GAME.currentFen)
     expect(screen.getByText('democracy mode')).toBeInTheDocument()
   })
 
@@ -139,8 +138,7 @@ describe('dashboard page', () => {
       FakeSocket.last.subscribed(SESSION_ID)
       FakeSocket.last.message(sessionUpdated('AUDIENCE_TURN'))
     })
-    expect(screen.getByTestId('session-status')).toHaveTextContent('AUDIENCE_TURN')
-    expect(screen.getAllByText('session.updated').length).toBeGreaterThan(0)
+    expect(screen.getByTestId('session-status')).toHaveTextContent('Viewers are choosing')
   })
 
   it('says when updates have stopped because the user was signed out', async () => {
@@ -169,9 +167,9 @@ describe('dashboard page', () => {
   it('explains an empty game and round instead of leaving blanks', async () => {
     routes[`GET /api/sessions/${SESSION_ID}`] = json(200, { session: { ...SESSION, status: 'WAITING_FOR_LICHESS_CHALLENGE' }, game: null, round: null })
     renderApp(`/dashboard/${SESSION_ID}`)
-    expect(await screen.findByText(/No game yet/)).toBeInTheDocument()
-    expect(screen.getByText('No round has opened.')).toBeInTheDocument()
-    expect(screen.getByText('Waiting for the first event.')).toBeInTheDocument()
+    expect(await screen.findByText(/appears when the game starts/)).toBeInTheDocument()
+    expect(screen.getByText('No round yet')).toBeInTheDocument()
+    expect(screen.getByText('No moves yet.')).toBeInTheDocument()
   })
 
   it('disconnects when leaving the page', async () => {
