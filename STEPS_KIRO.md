@@ -587,3 +587,45 @@ In `apps/api` (finishing what Task 9 left as 501):
 - YouTube quota is the practical constraint: `liveChatMessages.list` costs units per call, so polling at YouTube's own suggested interval (not faster) matters. `minIntervalMs` only raises the floor.
 - `ENCRYPTION_KEY` is now required in practice to complete a YouTube connection. Key rotation and envelope encryption remain Task 24.
 - The callback currently answers JSON; the setup flow (Task 17) will turn it into a redirect back to the dashboard.
+
+---
+
+## Task 12: Command Parser
+
+### Steps Taken
+In `packages/game-core/src/ingestion/`:
+1. `parser.ts`: `ChatCommandParser.parse(message, { fen })` returns a `ParsedSubmission` (canonical UCI, SAN, notation, prefix flag, the viewer's raw text, author and message id) or a `Rejection` (`reason`, `message`, `ignorable`, optional `retryAfterMs`).
+   - **Accepted forms:** SAN (`Nf3`, `exd5`, `O-O`/`0-0`, `e8=Q`) and UCI (`e2e4`, `E2E4`), bare or with a prefix (`!move e4`, `/m Nf3`, `play e4`, `!e4`). Unicode is normalised (full-width characters, zero-width characters).
+   - **Whole message must be the move.** `I think e4 is best`, `e4 e5`, URLs, emoji, `lol`, and 5,000-character spam are all `NOT_A_MOVE`.
+   - **Ignorable vs attempt.** Ordinary chat is `ignorable`: no feedback, no record. A real attempt that fails (`ILLEGAL`, `WRONG_SIDE`, `NO_PIECE`, `AMBIGUOUS`, `PROMOTION_REQUIRED`, `GAME_OVER`) is not ignorable. An explicit prefix (`!move`, `!m`, `/play`, `move`) means intent, so `!m banana` gets a `MALFORMED` reply; a bare `!` does not, because `!clip` and `!discord` are other bots' commands.
+   - **Lowercase piece letters** (`nf3`) are understood. `b` is read as a pawn move first and as a bishop only when that is the sensible reading.
+   - **Idempotency:** the platform message id is remembered (bounded); a repeat is `DUPLICATE_MESSAGE` whatever it contains, and chatter also uses up its id.
+   - **Rate limit:** per viewer, default 5 attempts per 10 s. Chatter does not count; attempts do, valid or not.
+   - `toSubmissionResult(rejection)` maps onto the shared `SubmissionResult` vocabulary (null for chatter).
+2. `rate-limiter.ts`: `SlidingWindowRateLimiter` (injectable clock, `retryAfterMs`, rejected attempts are not counted, idle keys swept so memory is bounded).
+3. 70 tests including fast-check properties; demo `pnpm --filter @crowdchess/game-core demo:parser`.
+
+### CLI Commands Executed
+- `pnpm add -D fast-check@^4.0.0` in `packages/game-core`
+- `pnpm exec vitest run src/__tests__/parser.test.ts`
+- `pnpm --filter @crowdchess/game-core demo:parser`
+- `pnpm turbo run build test`
+- a throw-away script to see how the chess package reports typical chat inputs before designing the leniency rules
+
+### What Was Verified
+- Every accepted format and prefix; castling, promotion, capture; unicode tricks; chatter list (including huge and emoji messages); the rejection reasons for real attempts; ambiguity and promotion handling; game over; mapping onto `SubmissionResult`.
+- Idempotency: a repeated message id is rejected even if its text changed; the id memory is bounded.
+- Rate limiting: burst then block with an accurate `retryAfterMs`, recovery after the window, rejected attempts not counted, viewers independent, failed attempts counted, chatter not counted, reset.
+- Properties: the parser never throws on arbitrary strings; strings with no chess characters are always ignorable; random multi-word text is always rejected; anything accepted is legal in the position and re-parses from its own SAN to the same move; every legal move written as UCI (bare and prefixed) is accepted as exactly that move.
+- Demo output: valid moves from several viewers accepted, chatter ignored, the duplicate message and the viewer's fourth attempt rejected, illegal moves and `!m banana` answered.
+- Full `turbo build test` passes.
+
+### Debugging Notes
+- First run of the chatter test failed for `!!!`: a bare `!` was treated as an explicit command prefix, so excitement and other bots' commands would have been answered as errors. Split the prefix into explicit and bare-`!` forms (and a first attempt at the fix still used the wrong flag until the `explicit` result field was added).
+- Two expectations in my table were wrong, not the code: the chess package reports `WRONG_SIDE` for `e5` as White (a Black pawn move), which is the more helpful reason.
+- My first test run printed the 5,000-character test name; the chatter test now truncates nothing but is only read through the summary line.
+- A mutation check (dropping the parser's character whitelist) did not fail any test, because `validateMove` independently rejects the same text. The whitelist is kept as defence in depth.
+
+### Learnings
+- Moves are resolved against the position at parse time, so SAN is unambiguous. The pipeline (Task 13) must still re-validate against the round's position, since the position can change between parse and storage.
+- The rate limiter and message-id memory are in-process. Task 13 adds the Redis-backed dedup cache; Task 24 moves rate limiting to Redis so it holds across workers.
