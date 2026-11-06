@@ -13,6 +13,16 @@ export const BroadcastSchema = z.object({
 })
 export type Broadcast = z.infer<typeof BroadcastSchema>
 
+// ─── GET /api/youtube/status ───
+
+export const YouTubeStatusResponseSchema = z.object({
+  connected: z.boolean(),
+  channelId: z.string().nullable(),
+  /** The channel's display name; null if YouTube could not be asked right now. */
+  channelTitle: z.string().nullable(),
+})
+export type YouTubeStatusResponse = z.infer<typeof YouTubeStatusResponseSchema>
+
 // ─── POST /api/youtube/connect ───
 
 export const ConnectYouTubeRequestSchema = z.object({})

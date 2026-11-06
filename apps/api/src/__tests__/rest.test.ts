@@ -110,6 +110,16 @@ describe('POST /api/sessions', () => {
   })
 })
 
+describe('validation messages', () => {
+  it('say what the limit really is: a positive number is "greater than 0", not "at least 0"', async () => {
+    const { token } = await login()
+    for (const bad of [-5, 0]) {
+      const res = await http().post('/api/sessions').set(bearer(token)).send({ mode: 'DEMOCRACY', settings: { roundDurationSeconds: bad } }).expect(400)
+      expect(res.body.issues).toEqual([{ path: 'settings.roundDurationSeconds', message: 'Must be greater than 0' }])
+    }
+  })
+})
+
 describe('GET /api/sessions', () => {
   it('lists only the caller’s sessions, newest first', async () => {
     const a = await login('A')

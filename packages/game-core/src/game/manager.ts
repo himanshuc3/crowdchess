@@ -444,22 +444,23 @@ export class GameManager {
     return result
   }
 
-  /** Looks for an existing round on this ply (returns it if OPEN) or a conflicting active round. */
+  /**
+   * Looks for an existing round on this ply (returns it if it is OPEN) or for a different active
+   * round that conflicts. The round for this ply is read first, in one lookup: with two concurrent
+   * openers, reading "any active round" first and "this ply" second can straddle the other's commit
+   * and report an OPEN round of the same ply as a conflict.
+   */
   private async findOpenOrConflict(gameId: string, ply: number): Promise<Round | null> {
-    const active = await this.getActiveRound(gameId)
-    if (active && active.ply === ply && active.status === 'OPEN') return active
-    if (active) {
-      throw new RoundConflictError(
-        gameId,
-        `Game ${gameId} already has a ${active.status} round for ply ${active.ply}`,
-      )
-    }
     const sameDepth = await this.prisma.round.findUnique({ where: { gameId_ply: { gameId, ply } } })
     if (sameDepth) {
-      throw new RoundConflictError(
-        gameId,
-        `Game ${gameId} already had a round for ply ${ply} (${sameDepth.status})`,
-      )
+      if (sameDepth.status === 'OPEN') return sameDepth
+      throw new RoundConflictError(gameId, `Game ${gameId} already had a round for ply ${ply} (${sameDepth.status})`)
+    }
+    const active = await this.getActiveRound(gameId)
+    if (active) {
+      // (An opener that commits after the lookup above shows up here, on the same ply.)
+      if (active.ply === ply && active.status === 'OPEN') return active
+      throw new RoundConflictError(gameId, `Game ${gameId} already has a ${active.status} round for ply ${active.ply}`)
     }
     return null
   }

@@ -6,6 +6,7 @@ export interface MockYoutubeOptions {
   clientId?: string
   clientSecret?: string
   channelId?: string
+  channelTitle?: string
   accessTtlSeconds?: number
   /** Sent as pollingIntervalMillis. Small by default so tests are quick. */
   pollingIntervalMillis?: number
@@ -36,6 +37,7 @@ export class MockYoutube {
   readonly clientId: string
   readonly clientSecret: string
   readonly channelId: string
+  readonly channelTitle: string
   pollingIntervalMillis: number
   accessTtlSeconds: number
   broadcasts: MockBroadcast[] = []
@@ -56,6 +58,7 @@ export class MockYoutube {
     this.clientId = options.clientId ?? 'test-client.apps.example'
     this.clientSecret = options.clientSecret ?? 'test-client-secret'
     this.channelId = options.channelId ?? 'UCstreamer'
+    this.channelTitle = options.channelTitle ?? 'Streamer Channel'
     this.accessTtlSeconds = options.accessTtlSeconds ?? 3600
     this.pollingIntervalMillis = options.pollingIntervalMillis ?? 10
   }
@@ -178,7 +181,7 @@ export class MockYoutube {
       return json(f.status, { error: { code: f.status, errors: [] } }, f.headers)
     }
 
-    if (path === '/youtube/v3/channels') return json(200, { items: [{ id: this.channelId }] })
+    if (path === '/youtube/v3/channels') return json(200, { items: [{ id: this.channelId, snippet: { title: this.channelTitle } }] })
 
     if (path === '/youtube/v3/liveBroadcasts') {
       return json(200, {

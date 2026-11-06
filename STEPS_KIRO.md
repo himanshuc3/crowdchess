@@ -842,3 +842,53 @@ In `apps/web` (React 19 + Vite 6 + Ant Design 5, strict TypeScript):
 - The production bundle is 1.1 MB (340 KB gzipped), mostly Ant Design. Route-level code splitting is a Task 25 polish item.
 - `DashboardPage` shows the raw event list as a development aid; Task 18 replaces it with the board, candidate list (with each move's support and its number) and controls, and Task 19 moves live state into a proper store.
 - The dev-login button only appears in dev builds (`import.meta.env.DEV`), matching the server, which refuses `dev-login` in production.
+
+---
+
+## Task 17: Streamer Setup Flow
+
+### Steps Taken
+**Backend (what the flow needed that did not exist):**
+1. `GET /api/youtube/status` → `{ connected, channelId, channelTitle }`. The channel's display name is looked up live (`YoutubeClient.getChannel()` replaces the id-only call; `getChannelId()` still works); if YouTube can't be asked the connection is still reported, without a name. Never returns tokens. New contract `YouTubeStatusResponseSchema`.
+2. **OAuth landing:** Google redirects the browser to `YOUTUBE_REDIRECT_URI`. That is now a page of the web app (`http://localhost:3000/oauth/youtube` in `.env.example`), which hands `code` and `state` to the API's existing callback. The API itself is unchanged apart from the status route.
+3. The API's validation messages now say "greater than 0" for a positive-number rule instead of "at least 0" (see Debugging).
+
+**Frontend (`apps/web`):**
+4. `pages/SetupPage.tsx` runs an antd `Steps` wizard: **Connect YouTube → Choose a broadcast → Pick a mode → Start**. Choices survive stepping back. "Already created a session?" (open by id) is kept below it.
+5. `setup/YouTubeConnect.tsx`: checks the connection (loading / error-with-retry); shows the connected channel by name; "Connect YouTube" asks the API for the consent address and sends the browser to Google, **refusing to follow any address that is not `accounts.google.com`**; "Use a different account"; a clear message if the server has no YouTube configured; "Continue without YouTube chat".
+6. `setup/BroadcastSelect.tsx`: antd `Table` with radio selection, status tags (Live now / Upcoming), start time; broadcasts without live chat can't be selected and say so; Refresh; empty, loading and error states (a lost or revoked connection offers "Connect YouTube" again); "Continue without a broadcast".
+7. `setup/ModeConfig.tsx` + `setup/config.ts`: antd `Form` with a `Radio.Group` for the mode (Democracy; Battle Royale and Chaos shown but disabled), `InputNumber` for round length (5–120 s), extra time (1–30 s) and most different moves (2–100), a `Radio.Group` for the tie-break, a `Switch` for "end the session if nobody proposes" (with a sentence explaining each position), and the required Lichess username (2–20 letters, digits, `_`, `-`). Defaults come from the shared contract. On submit the values are checked with the **same schema the server uses** before moving on.
+8. `setup/SessionCreate.tsx`: review summary, then "Create and start" (create the session, then start it, then open its dashboard). If starting fails after creation, the button becomes "Try starting again" and **only re-sends start**: it never creates a second session. The button is disabled while working.
+9. `pages/OAuthCallbackPage.tsx` (`/oauth/youtube`): finishes the connection exactly once (the `state` is single-use, including under React StrictMode), then goes back to `/setup`. Handles the user declining (`?error=access_denied`), other Google errors, an address missing its parameters, and a refused exchange.
+10. `useSessionControl` now takes the session id per call, so it can be used straight after creating one.
+11. Tests: web 131 (setup config 20, YouTube step 11, broadcast step 10, mode form 17, session creation 7, OAuth page 6, whole wizard 6, plus the earlier 55), API +6 (status route, message wording), YouTube adapter +1.
+
+### CLI Commands Executed
+- `pnpm exec vitest run` / `pnpm tsc --noEmit` in `apps/web`, `apps/api`, `packages/adapters/youtube`, `packages/game-core`
+- mutation check on the OAuth page's once-only guard; a 20-run loop and old-vs-new comparison for the race below
+- `JWT_SECRET=… ENCRYPTION_KEY=… pnpm --filter @crowdchess/api demo:setup`
+- `pnpm turbo run build test --force` (three times in a row at the end)
+
+### What Was Verified
+- **OAuth trigger:** clicking Connect asks the API for the consent address and redirects to it; a non-Google address is refused with a message and nothing is opened; the server-not-configured case is explained and the flow can continue without YouTube.
+- **Callback page:** `code` is URL-decoded correctly, the API is called once (also under StrictMode), the user is returned to setup; declined / incomplete / refused cases are handled without calling the API when there is nothing to send.
+- **Broadcast list:** loading → list with statuses; Continue disabled until a choice; chat-less broadcasts disabled; Refresh refetches; empty / 409 / 401 / 503 states; back and skip.
+- **Mode form:** defaults; submitted values; username required and pattern-checked (4 bad names); round length, extra time and candidate limit each reject out-of-range values with a message and don't submit; switch explanation; previous answers kept.
+- **Session creation:** exact request body (with and without broadcast, with `ABORT` when the switch is on); server's field-level reasons shown; retry doesn't create a second session; no double submission.
+- **Whole wizard (real app, routing, mocked network):** full path ends on the new session's dashboard; the skip path never requests broadcasts and sends no `youtubeBroadcastId`; stepping back keeps choices; invalid mode step blocks progress; signed-out visitors are told to sign in.
+- **Backend sequence (demo, mock Google):** status (not connected) → connect (consent URL with `redirect_uri=http://localhost:3000/oauth/youtube`) → callback → status (`"Ada plays chess"`) → replayed state refused (400) → broadcasts (finished ones hidden) → create → start → session attaches to the chat and waits for the Lichess challenge.
+- Full `turbo build test --force`: three consecutive passes (web 131, api 129, game-core 306, adapters-youtube 37).
+
+### Debugging Notes
+- **Real race found in Task 7 code, by a flaky test in a full run:** `GameManager.openRound` decided "is there already a round?" with two separate queries (any active round, then the round for this ply). A concurrent opener committing between them made the first see nothing and the second see an OPEN round, which was reported as a conflict. Reproduced ~50 % of the time in isolation. Fixed by looking up the round for this exact ply first and keeping the active-round check as a fallback; 20/20 passes afterwards, and the test now repeats the race (6 games × 8 openers).
+- **Wrong wording found while running the demo:** a round length of `-5` produced "Must be at least 0", though 0 is refused too. The API's validation-message builder ignored whether the bound is inclusive; it now says "Must be greater than 0". Tested.
+- First attempt at the new frontend files failed silently: the `setup/` directory didn't exist, so five heredocs wrote nothing (caught by the next `tsc`); recreated.
+- The "Lichess event stream stopped: 401 No such token" line printed during the demo is the placeholder `LICHESS_BOT_TOKEN` from `.env` being rejected by real lichess.org. Expected here.
+- Two small test-code fixes: a declaration-portability type error for a test helper's return type; a test that clicked "Continue" before the status check had rendered it.
+
+### Learnings
+- **Not verified in a browser** (the Chrome extension was not connected). The component and wizard tests run in jsdom and the network sequence is proven against the real API with a mock Google, but the real Google consent screen and the actual page layout have not been seen. To try it for real: set `YOUTUBE_CLIENT_ID/SECRET`, register `http://localhost:3000/oauth/youtube` as an authorised redirect URI in the Google Cloud console, set `ENCRYPTION_KEY` and `JWT_SECRET`, then `pnpm --filter @crowdchess/api start` and `pnpm --filter @crowdchess/web dev`.
+- **There is still no real sign-in.** The wizard needs a signed-in user; the only way in is the development sign-in (dev builds only). Real authentication is outside Tasks 16–17 and belongs to Task 24.
+- Battle Royale and Chaos appear in the mode list but are disabled until Tasks 21–22.
+- The plan listed a "Switch (options)" for the form; the one real boolean option is what happens when nobody proposes, so that is the switch. The old vote-change option no longer exists.
+- Settings can't be changed after the session starts (there is no edit endpoint); the form says so.

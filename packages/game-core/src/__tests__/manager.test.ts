@@ -103,12 +103,16 @@ describe('openRound', () => {
   })
 
   it('allows only one round when opened concurrently', async () => {
-    const { game } = await newGame()
-    const results = await Promise.all(Array.from({ length: 5 }, () => manager.openRound(game.id)))
-    expect(new Set(results.map((r) => r.round.id)).size).toBe(1)
-    expect(results.filter((r) => r.created)).toHaveLength(1)
-    expect(await prisma.round.count({ where: { gameId: game.id } })).toBe(1)
+    // The race is intermittent, so repeat it: several games, several openers each.
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const { game } = await newGame()
+      const results = await Promise.all(Array.from({ length: 8 }, () => manager.openRound(game.id)))
+      expect(new Set(results.map((r) => r.round.id)).size).toBe(1)
+      expect(results.filter((r) => r.created)).toHaveLength(1)
+      expect(await prisma.round.count({ where: { gameId: game.id } })).toBe(1)
+    }
   })
+
 
   it("refuses when it is the streamer's turn", async () => {
     const { game } = await newGame(START_FEN)

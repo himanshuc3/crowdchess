@@ -1,6 +1,10 @@
 import {
+  ConnectYouTubeResponseSchema,
   CreateSessionResponseSchema,
   GetSessionResponseSchema,
+  ListBroadcastsResponseSchema,
+  YouTubeCallbackResponseSchema,
+  YouTubeStatusResponseSchema,
   type CreateSessionRequest,
   type CreateSessionResponse,
   type GetSessionResponse,
@@ -83,6 +87,13 @@ export function createApiClient({ baseUrl = '', fetch: fetchImpl }: ApiClientOpt
     getSession: (id: string): Promise<GetSessionResponse> => request(`/api/sessions/${id}`, GetSessionResponseSchema),
     createSession: (input: CreateSessionRequest): Promise<CreateSessionResponse> =>
       request('/api/sessions', CreateSessionResponseSchema, json(input)),
+    youtubeStatus: () => request('/api/youtube/status', YouTubeStatusResponseSchema),
+    /** Starts the Google consent flow; returns where to send the browser. */
+    youtubeConnect: () => request('/api/youtube/connect', ConnectYouTubeResponseSchema, { method: 'POST' }),
+    /** Finishes the consent flow with the `code` and `state` Google put in the redirect. */
+    youtubeCallback: (code: string, state: string) =>
+      request(`/api/youtube/callback?${new URLSearchParams({ code, state })}`, YouTubeCallbackResponseSchema),
+    youtubeBroadcasts: () => request('/api/youtube/broadcasts', ListBroadcastsResponseSchema).then((r) => r.broadcasts),
     controlSession: (id: string, action: SessionAction): Promise<SessionControlResponse> =>
       request(`/api/sessions/${id}/${action}`, SessionControlResponseSchema, { method: 'POST' }),
   }

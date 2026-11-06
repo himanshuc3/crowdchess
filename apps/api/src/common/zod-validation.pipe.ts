@@ -35,9 +35,9 @@ function messageFor(issue: z.ZodIssue): string {
     case z.ZodIssueCode.invalid_union_discriminator:
       return 'Invalid value'
     case z.ZodIssueCode.too_small:
-      return `Must be at least ${String(issue.minimum)}`
+      return issue.inclusive ? `Must be at least ${String(issue.minimum)}` : `Must be greater than ${String(issue.minimum)}`
     case z.ZodIssueCode.too_big:
-      return `Must be at most ${String(issue.maximum)}`
+      return issue.inclusive ? `Must be at most ${String(issue.maximum)}` : `Must be less than ${String(issue.maximum)}`
     default:
       return issue.message
   }

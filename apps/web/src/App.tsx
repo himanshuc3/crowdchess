@@ -5,6 +5,7 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import { AppLayout } from './components/AppLayout'
 import { DashboardPage } from './pages/DashboardPage'
 import { NotFoundPage } from './pages/NotFoundPage'
+import { OAuthCallbackPage } from './pages/OAuthCallbackPage'
 import { SetupPage } from './pages/SetupPage'
 import { appTheme } from './theme/theme'
 
@@ -22,6 +23,7 @@ export function App({ queryClient }: { queryClient?: QueryClient }) {
           <Route element={<AppLayout />}>
             <Route index element={<Navigate to="/setup" replace />} />
             <Route path="setup" element={<SetupPage />} />
+            <Route path="oauth/youtube" element={<OAuthCallbackPage />} />
             <Route path="dashboard/:sessionId" element={<DashboardPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Route>

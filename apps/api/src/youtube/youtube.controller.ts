@@ -10,6 +10,11 @@ import { YoutubeService } from './youtube.service.js'
 export class YoutubeController {
   constructor(private readonly youtube: YoutubeService) {}
 
+  @Get('status')
+  status(@CurrentUserId() userId: string) {
+    return this.youtube.status(userId)
+  }
+
   @Post('connect')
   @HttpCode(200)
   connect(@CurrentUserId() userId: string) {

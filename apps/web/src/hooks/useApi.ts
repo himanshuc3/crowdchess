@@ -5,6 +5,8 @@ import { api, ApiError, type SessionAction } from '../api/client'
 export const queryKeys = {
   me: ['me'] as const,
   session: (id: string) => ['session', id] as const,
+  youtubeStatus: ['youtube', 'status'] as const,
+  broadcasts: ['youtube', 'broadcasts'] as const,
 }
 
 /** The signed-in streamer, or null when nobody is signed in (a 401 is an answer, not an error). */
@@ -46,10 +48,40 @@ export function useCreateSession() {
   return useMutation({ mutationFn: (input: CreateSessionRequest) => api.createSession(input) })
 }
 
-export function useSessionControl(sessionId: string) {
+/** Start, pause, resume or stop a session. The id is given per call, so it can be used right after creating one. */
+export function useSessionControl() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: (action: SessionAction) => api.controlSession(sessionId, action),
-    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.session(sessionId) }),
+    mutationFn: ({ id, action }: { id: string; action: SessionAction }) => api.controlSession(id, action),
+    onSettled: (_data, _error, { id }) => client.invalidateQueries({ queryKey: queryKeys.session(id) }),
+  })
+}
+
+/** Whether a YouTube channel is connected. */
+export function useYoutubeStatus() {
+  return useQuery({ queryKey: queryKeys.youtubeStatus, queryFn: () => api.youtubeStatus(), retry: false })
+}
+
+/** The streamer's live and upcoming broadcasts. Only fetched once a channel is connected. */
+export function useBroadcasts(enabled: boolean) {
+  return useQuery({
+    queryKey: queryKeys.broadcasts,
+    queryFn: () => api.youtubeBroadcasts(),
+    enabled,
+    retry: false,
+    staleTime: 0,
+  })
+}
+
+export function useYoutubeConnect() {
+  return useMutation({ mutationFn: () => api.youtubeConnect() })
+}
+
+/** Finishing the connection with the code and state from Google's redirect. */
+export function useYoutubeCallback() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ code, state }: { code: string; state: string }) => api.youtubeCallback(code, state),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['youtube'] }),
   })
 }

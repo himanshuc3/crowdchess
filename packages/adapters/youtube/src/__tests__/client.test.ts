@@ -32,6 +32,10 @@ describe('getChannelId / listBroadcasts', () => {
     expect(await client.getChannelId()).toBe(mock.channelId)
   })
 
+  it('returns the channel’s id and display name', async () => {
+    expect(await client.getChannel()).toEqual({ id: mock.channelId, title: mock.channelTitle })
+  })
+
   it('lists broadcasts in the CrowdChess shape and maps lifecycle states', async () => {
     mock.addBroadcast({ id: 'b1', title: 'Chess night', lifeCycleStatus: 'live' })
     mock.addBroadcast({ id: 'b2', lifeCycleStatus: 'ready' })

@@ -47,12 +47,17 @@ export class YoutubeClient {
     this.defaultRateLimitWaitMs = options.defaultRateLimitWaitMs ?? 30_000
   }
 
+  /** The authenticated user's channel: its id and display name. */
+  async getChannel(): Promise<{ id: string; title: string }> {
+    const json = await this.get('/youtube/v3/channels', { part: 'id,snippet', mine: 'true' })
+    const item = (json.items as { id?: string; snippet?: { title?: string } }[] | undefined)?.[0]
+    if (!item?.id) throw new YoutubeAuthError('The Google account has no YouTube channel')
+    return { id: item.id, title: item.snippet?.title ?? '' }
+  }
+
   /** The authenticated user's channel id. */
   async getChannelId(): Promise<string> {
-    const json = await this.get('/youtube/v3/channels', { part: 'id', mine: 'true' })
-    const id = (json.items as { id?: string }[] | undefined)?.[0]?.id
-    if (!id) throw new YoutubeAuthError('The Google account has no YouTube channel')
-    return id
+    return (await this.getChannel()).id
   }
 
   /** The streamer's active and upcoming broadcasts. */

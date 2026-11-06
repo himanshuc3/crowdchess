@@ -17,7 +17,7 @@ import {
   YoutubeRateLimitError,
 } from '@crowdchess/adapters-youtube'
 import type { Config } from '@crowdchess/config'
-import type { Broadcast, ConnectYouTubeResponse, YouTubeCallbackResponse } from '@crowdchess/contracts'
+import type { Broadcast, ConnectYouTubeResponse, YouTubeCallbackResponse, YouTubeStatusResponse } from '@crowdchess/contracts'
 import { APP_CONFIG } from '../config/config.js'
 import { PrismaService } from '../prisma/prisma.service.js'
 import { RedisService } from '../redis/redis.service.js'
@@ -80,6 +80,29 @@ export class YoutubeService {
       if (err instanceof YoutubeAuthError) throw new BadRequestException('Google rejected the authorization; please try connecting again')
       throw this.translate(err)
     }
+  }
+
+  /**
+   * Whether the streamer has a working YouTube connection, and which channel. The channel's display
+   * name is looked up live; if YouTube cannot be asked, the connection is still reported (without a name).
+   */
+  async status(userId: string): Promise<YouTubeStatusResponse> {
+    const connection = await this.prisma.youtubeConnection.findFirst({
+      where: { userId, status: 'ACTIVE' },
+      orderBy: { updatedAt: 'desc' },
+    })
+    if (!connection) return { connected: false, channelId: null, channelTitle: null }
+
+    let channelTitle: string | null = null
+    if (this.oauth && this.cipher) {
+      try {
+        const client = this.clientFor(this.oauth, this.cipher.decrypt(connection.encryptedRefreshToken))
+        channelTitle = (await client.getChannel()).title || null
+      } catch (err) {
+        this.logger.warn(`Could not read the channel name: ${(err as Error).message}`)
+      }
+    }
+    return { connected: true, channelId: connection.channelId, channelTitle }
   }
 
   /** The streamer's active and upcoming broadcasts, from their connected channel. */

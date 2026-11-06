@@ -186,3 +186,45 @@ describe('broadcasts', () => {
     await request(server.url).get('/api/youtube/broadcasts').set(auth).expect(503)
   })
 })
+
+describe('status', () => {
+  it('reports no connection before the streamer connects', async () => {
+    server = await startTestApp({ config: youtubeConfig() })
+    const { auth } = await login(server)
+    const res = await request(server.url).get('/api/youtube/status').set(auth).expect(200)
+    expect(res.body).toEqual({ connected: false, channelId: null, channelTitle: null })
+  })
+
+  it('reports the connected channel with its name', async () => {
+    server = await startTestApp({ config: youtubeConfig() })
+    const { auth } = await login(server)
+    await connectChannel(server, auth)
+    const res = await request(server.url).get('/api/youtube/status').set(auth).expect(200)
+    expect(res.body).toEqual({ connected: true, channelId: mock.channelId, channelTitle: mock.channelTitle })
+    expect(JSON.stringify(res.body)).not.toMatch(/1\/\/|ya29/) // never tokens
+  })
+
+  it('still reports the connection, without a name, when YouTube cannot be asked', async () => {
+    server = await startTestApp({ config: youtubeConfig() })
+    const { auth } = await login(server)
+    await connectChannel(server, auth)
+    mock.failNext(1, 503)
+    const res = await request(server.url).get('/api/youtube/status').set(auth).expect(200)
+    expect(res.body).toEqual({ connected: true, channelId: mock.channelId, channelTitle: null })
+  })
+
+  it('does not show one streamer another’s connection, and needs sign-in', async () => {
+    server = await startTestApp({ config: youtubeConfig() })
+    const { auth: owner } = await login(server, 'owner')
+    const { auth: other } = await login(server, 'other')
+    await connectChannel(server, owner)
+    expect((await request(server.url).get('/api/youtube/status').set(other).expect(200)).body.connected).toBe(false)
+    await request(server.url).get('/api/youtube/status').expect(401)
+  })
+
+  it('works when YouTube is not configured at all', async () => {
+    server = await startTestApp()
+    const { auth } = await login(server)
+    expect((await request(server.url).get('/api/youtube/status').set(auth).expect(200)).body.connected).toBe(false)
+  })
+})

@@ -1,13 +1,37 @@
+import type { Broadcast } from '@crowdchess/contracts'
 import { Alert, Button, Card, Form, Input, Steps, Typography } from 'antd'
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { z } from 'zod'
+import { useMe } from '../hooks/useApi'
+import { BroadcastSelect } from '../setup/BroadcastSelect'
+import { defaultConfig, type ModeConfigValues } from '../setup/config'
+import { ModeConfig } from '../setup/ModeConfig'
+import { SessionCreate } from '../setup/SessionCreate'
+import { YouTubeConnect } from '../setup/YouTubeConnect'
 
 const SessionIdSchema = z.string().trim().uuid('That is not a session id')
 
-/** The setup flow (connect YouTube, pick a broadcast, choose a mode) arrives with Task 17. */
+type Step = 0 | 1 | 2 | 3
+
+/** Connect YouTube → choose a broadcast → pick a mode → create and start. */
 export function SetupPage() {
   const navigate = useNavigate()
-  const [form] = Form.useForm<{ sessionId: string }>()
+  const me = useMe()
+  const [step, setStep] = useState<Step>(0)
+  const [broadcast, setBroadcast] = useState<Broadcast | null>(null)
+  const [config, setConfig] = useState<ModeConfigValues>(defaultConfig)
+  const [skippedYoutube, setSkippedYoutube] = useState(false)
+  const [idForm] = Form.useForm<{ sessionId: string }>()
+
+  const signedOut = me.isSuccess && me.data === null
+
+  // Without YouTube there is no broadcast to choose.
+  const afterConnect = (skip: boolean) => {
+    setSkippedYoutube(skip)
+    if (skip) setBroadcast(null)
+    setStep(skip ? 2 : 1)
+  }
 
   return (
     <div style={{ display: 'grid', gap: 24 }}>
@@ -20,26 +44,48 @@ export function SetupPage() {
         </Typography.Paragraph>
       </div>
 
+      {signedOut && <Alert type="warning" showIcon message="You are not signed in" description="Sign in to set up a session." />}
+
       <Card>
         <Steps
-          current={0}
+          current={step}
+          size="small"
           items={[
-            { title: 'Connect YouTube', description: 'Link your channel' },
-            { title: 'Choose a broadcast', description: 'Where the chat is' },
-            { title: 'Pick a mode', description: 'How viewers play' },
-            { title: 'Start', description: 'Challenge the bot' },
+            { title: 'Connect YouTube' },
+            { title: 'Choose a broadcast', status: skippedYoutube ? 'wait' : undefined },
+            { title: 'Pick a mode' },
+            { title: 'Start' },
           ]}
+          style={{ marginBottom: 32 }}
         />
-        <Alert style={{ marginTop: 24 }} type="info" showIcon message="These steps are not available yet." description="Until they are, you can open a session you already created by its id." />
+
+        {step === 0 && <YouTubeConnect onContinue={() => afterConnect(false)} onSkip={() => afterConnect(true)} />}
+        {step === 1 && (
+          <BroadcastSelect
+            value={broadcast}
+            onChange={setBroadcast}
+            onBack={() => setStep(0)}
+            onReconnect={() => setStep(0)}
+            onNext={() => setStep(2)}
+          />
+        )}
+        {step === 2 && (
+          <ModeConfig
+            initial={config}
+            onBack={() => setStep(skippedYoutube ? 0 : 1)}
+            onSubmit={(values) => {
+              setConfig(values)
+              setStep(3)
+            }}
+          />
+        )}
+        {step === 3 && (
+          <SessionCreate config={config} broadcast={broadcast} onBack={() => setStep(2)} onDone={(id) => navigate(`/dashboard/${id}`)} />
+        )}
       </Card>
 
-      <Card title="Open a session">
-        <Form
-          form={form}
-          layout="inline"
-          onFinish={({ sessionId }) => navigate(`/dashboard/${sessionId.trim()}`)}
-          style={{ rowGap: 12 }}
-        >
+      <Card title="Already created a session?">
+        <Form form={idForm} layout="inline" onFinish={({ sessionId }) => navigate(`/dashboard/${sessionId.trim()}`)} style={{ rowGap: 12 }}>
           <Form.Item
             name="sessionId"
             rules={[
@@ -55,9 +101,7 @@ export function SetupPage() {
           >
             <Input placeholder="Session id" aria-label="Session id" autoComplete="off" spellCheck={false} />
           </Form.Item>
-          <Button type="primary" htmlType="submit">
-            Open dashboard
-          </Button>
+          <Button htmlType="submit">Open dashboard</Button>
         </Form>
       </Card>
     </div>
