@@ -9,7 +9,7 @@ import {
   type LichessGameStatus,
 } from '@crowdchess/adapters-lichess'
 import { isCheck, isCheckmate, isGameOver, isStalemate, parseMove, replayMoves, whoseTurn } from '@crowdchess/chess'
-import type { SessionSettings, SessionStatus, WSEvent } from '@crowdchess/contracts'
+import { SessionSettingsSchema, type SessionSettings, type SessionStatus, type WSEvent } from '@crowdchess/contracts'
 import type { Game, PrismaClient, Round } from '@crowdchess/database'
 import {
   ConcurrentTransitionError,
@@ -23,13 +23,24 @@ import {
   SessionStateService,
   type SessionEvent,
 } from '@crowdchess/game-core'
-import { chooseHardcodedMove, hardcodedStrategy } from './hardcoded-bot.js'
+import { chooseHardcodedMove, firstCandidateStrategy } from './hardcoded-bot.js'
 
 export interface LoopLogger {
   log(message: string): void
   warn(message: string): void
   error(message: string): void
   debug(message: string): void
+}
+
+/** Follows a session's YouTube chat and feeds submissions into the open round. */
+export interface ChatIngestionPort {
+  /** Starts following the session's broadcast chat. Resolves once attached, or says why it could not. */
+  start(sessionId: string): Promise<{ ok: true } | { ok: false; reason: string }>
+  stop(sessionId: string): void
+  /** True while the chat is being followed, so rounds should stay open for the audience. */
+  isActive(sessionId: string): boolean
+  /** Publishes any candidate changes not yet sent to dashboards (called just before a round closes). */
+  flush(sessionId: string): Promise<void>
 }
 
 export interface GameLoopDeps {
@@ -43,6 +54,8 @@ export interface GameLoopDeps {
   logger: LoopLogger
   /** How long to wait before re-sending a move after a transient failure. */
   retryDelayMs?: number
+  /** Absent when YouTube chat is not available; rounds then close immediately with the bot's move. */
+  ingestion?: ChatIngestionPort
 }
 
 /** What Lichess last said about one game. */
@@ -63,6 +76,8 @@ interface GameRun {
   queue: Promise<void>
   last?: Snapshot
   timers: Set<ReturnType<typeof setTimeout>>
+  /** The round whose deadline is currently scheduled, so it is scheduled once. */
+  deadlineFor?: string
   stopped: boolean
 }
 
@@ -112,15 +127,36 @@ export class GameLoop {
 
   // ─── Session events (from REST or other workers) ───
 
-  /** START was applied: there is no YouTube step yet in Phase 1, so move on to waiting for Lichess. */
+  /**
+   * START (or a RESUME back into setup) was applied. With a YouTube broadcast selected, attach to its
+   * chat first; otherwise there is nothing to connect and setup moves straight on to Lichess.
+   */
   async onSessionStarted(sessionId: string): Promise<void> {
-    await this.apply(sessionId, { type: 'YOUTUBE_CONNECTED' }, 'YouTube ingestion not enabled yet (Phase 1): skipped')
+    const session = await this.deps.prisma.session.findUnique({ where: { id: sessionId }, select: { youtubeBroadcastId: true } })
+    const { ingestion } = this.deps
+    if (!session?.youtubeBroadcastId || !ingestion) {
+      await this.apply(sessionId, { type: 'YOUTUBE_CONNECTED' }, 'no YouTube broadcast selected: audience chat is not used')
+      return
+    }
+    const attached = await ingestion.start(sessionId)
+    if (attached.ok) {
+      await this.apply(sessionId, { type: 'YOUTUBE_CONNECTED' }, `following the chat of broadcast ${session.youtubeBroadcastId}`)
+    } else {
+      this.deps.logger.warn(`Session ${sessionId}: could not attach to YouTube chat: ${attached.reason}`)
+      await this.apply(sessionId, { type: 'FAIL' }, `could not attach to YouTube chat: ${attached.reason}`)
+    }
+  }
+
+  /** The session was paused: stop reading chat (rounds already open keep their deadline). */
+  onSessionPaused(sessionId: string): void {
+    this.deps.ingestion?.stop(sessionId)
   }
 
   /** The session was aborted or failed: stop following its game and end the game on Lichess. */
   async onSessionEnded(sessionId: string, reason: string): Promise<void> {
     const run = this.runs.get(sessionId)
     if (run) this.stopRun(run)
+    this.deps.ingestion?.stop(sessionId)
 
     const game = await this.deps.prisma.game.findFirst({ where: { sessionId, status: 'ACTIVE' } })
     if (!game) return
@@ -152,6 +188,10 @@ export class GameLoop {
       await this.deps.state.apply(sessionId, { type: 'RESUME', turn: botTurn ? 'AUDIENCE' : 'STREAMER' }, 'streamer pressed Resume')
     } else {
       await this.deps.state.apply(sessionId, { type: 'RESUME' }, 'streamer pressed Resume')
+    }
+    if (inGame && this.deps.ingestion) {
+      const resumed = await this.deps.ingestion.start(sessionId)
+      if (!resumed.ok) this.deps.logger.warn(`Session ${sessionId}: chat did not reattach after resume: ${resumed.reason}`)
     }
     const run = this.runs.get(sessionId)
     if (run?.last) {
@@ -351,6 +391,7 @@ export class GameLoop {
       })
       await this.publishGameState(session.id, game.id, replay, true)
       await this.apply(session.id, { type: 'GAME_ENDED' }, `game ended: ${snapshot.status}${snapshot.winner ? `, ${snapshot.winner} won` : ''}`)
+      this.deps.ingestion?.stop(session.id)
       this.stopRun(run)
       return
     }
@@ -386,14 +427,24 @@ export class GameLoop {
     if (botTurn) await this.playBotTurn(run, game, replay.fen)
   }
 
-  /** Opens the round, puts forward the bot's move, selects it and sends it. Safe to repeat from any point. */
+  /**
+   * Takes the bot's next step. Safe to repeat from any point.
+   *
+   * With the YouTube chat attached the round stays open for the voting window and this returns,
+   * to be called again at the deadline. Without it (or once the deadline has passed) the round is
+   * closed, the move is selected, recorded in the outbox and sent. If nobody put a move forward,
+   * the hardcoded bot move is added so the game still goes on.
+   */
   private async playBotTurn(run: GameRun, game: Game, fen: string): Promise<void> {
-    const { prisma, manager, outbox } = this.deps
+    const { prisma, manager, outbox, ingestion } = this.deps
+    const live = ingestion?.isActive(run.sessionId) ?? false
 
     let round: Round | null = await manager.getActiveRound(game.id)
     if (!round) {
       try {
-        round = (await manager.openRound(game.id, { durationMs: 1_000 })).round
+        const settings = await this.settingsOf(run.sessionId)
+        const durationMs = live ? settings.votingDurationSeconds * 1000 : 1_000
+        round = (await manager.openRound(game.id, { durationMs })).round
       } catch (err) {
         if (err instanceof RoundConflictError) {
           this.deps.logger.warn(`Game ${run.lichessGameId}: ${err.message}; waiting for Lichess`)
@@ -404,18 +455,17 @@ export class GameLoop {
     }
 
     if (round.status === 'OPEN') {
-      const uci = chooseHardcodedMove(fen)
-      if (!uci) return // no legal move; Lichess will end the game
-      await prisma.moveCandidate.upsert({
-        where: { roundId_viewerId_canonicalUci: { roundId: round.id, viewerId: 'bot:hardcoded', canonicalUci: uci } },
-        create: { roundId: round.id, viewerId: 'bot:hardcoded', canonicalUci: uci, san: parseMove(uci, fen).san },
-        update: {},
-      })
+      if (live && round.closesAt && round.closesAt.getTime() > Date.now()) {
+        this.scheduleDeadline(run, round)
+        return
+      }
+      await ingestion?.flush(run.sessionId)
       round = await manager.closeRound(round.id)
     }
 
     if (round.status === 'CLOSED') {
-      const result = await manager.selectMove(round.id, hardcodedStrategy)
+      await this.ensureCandidate(round, fen, live)
+      const result = await manager.selectMove(round.id, firstCandidateStrategy)
       if (result.outcome !== 'SELECTED' && result.outcome !== 'ALREADY_SELECTED') {
         this.deps.logger.warn(`Game ${run.lichessGameId}: round ${round.id} ended without a move (${result.outcome})`)
         return
@@ -427,6 +477,49 @@ export class GameLoop {
     if (!(await this.drive(run.sessionId, 'MOVE_SUBMITTING'))) return
     await outbox.enqueue({ roundId: round.id, gameId: game.id, uci: round.selectedMove })
     await this.dispatch(run, round.id)
+  }
+
+  /** Makes sure the closed round has something to select: the audience's moves, else the bot's own. */
+  private async ensureCandidate(round: Round, fen: string, live: boolean): Promise<void> {
+    const { prisma } = this.deps
+    if ((await prisma.moveCandidate.count({ where: { roundId: round.id, valid: true } })) > 0) return
+    const uci = chooseHardcodedMove(fen)
+    if (!uci) return // no legal move; Lichess will end the game
+    if (live) this.deps.logger.log(`Round ${round.id}: no audience moves, falling back to the bot's own (${uci})`)
+    await prisma.moveCandidate.upsert({
+      where: { roundId_viewerId_canonicalUci: { roundId: round.id, viewerId: 'bot:fallback', canonicalUci: uci } },
+      create: { roundId: round.id, viewerId: 'bot:fallback', canonicalUci: uci, san: parseMove(uci, fen).san },
+      update: {},
+    })
+  }
+
+  /** Arranges for the round to be finished when its voting window ends. */
+  private scheduleDeadline(run: GameRun, round: Round): void {
+    if (run.deadlineFor === round.id) return
+    run.deadlineFor = round.id
+    const delay = Math.max(0, (round.closesAt?.getTime() ?? Date.now()) - Date.now())
+    const timer = setTimeout(() => {
+      run.timers.delete(timer)
+      void this.enqueue(run, () => this.onRoundDeadline(run, round.id))
+    }, delay + 20) // a hair after the manager's own timer, which only closes the round
+    timer.unref?.()
+    run.timers.add(timer)
+  }
+
+  private async onRoundDeadline(run: GameRun, roundId: string): Promise<void> {
+    const { prisma, manager, state } = this.deps
+    if (run.deadlineFor === roundId) run.deadlineFor = undefined
+    const round = await manager.getRound(roundId)
+    if (round.status !== 'OPEN' && round.status !== 'CLOSED') return // already settled (skipped, confirmed, …)
+    if ((await state.getState(run.sessionId)).status === 'PAUSED') return // resume picks it up
+    const game = await prisma.game.findUnique({ where: { id: round.gameId } })
+    if (!game || game.status !== 'ACTIVE') return
+    await this.playBotTurn(run, game, game.currentFen)
+  }
+
+  private async settingsOf(sessionId: string): Promise<SessionSettings> {
+    const session = await this.deps.prisma.session.findUnique({ where: { id: sessionId }, select: { settingsJson: true } })
+    return SessionSettingsSchema.parse(session?.settingsJson ?? {})
   }
 
   /** Sends a PENDING command to Lichess. Anything else (already sent, confirmed, failed) is left alone. */

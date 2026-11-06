@@ -4,6 +4,7 @@ import type { Config } from '@crowdchess/config'
 import { GameManager, MoveOutbox, SessionStateService } from '@crowdchess/game-core'
 import { APP_CONFIG, ORCHESTRATOR_OPTIONS } from '../config/config.js'
 import { EventBus } from '../events/event-bus.service.js'
+import { ChatIngestionService, type IngestionOptions } from '../ingestion/chat-ingestion.service.js'
 import { PrismaService } from '../prisma/prisma.service.js'
 import { GameLoop } from './game-loop.js'
 
@@ -12,6 +13,8 @@ export interface OrchestratorOptions {
   /** HTTP client tuning (tests turn retries down). */
   clientOptions?: Partial<Omit<LichessClientOptions, 'token'>>
   retryDelayMs?: number
+  /** YouTube chat ingestion tuning (tests use fast polling). */
+  ingestion?: IngestionOptions
   /** Replace the Lichess adapter (tests). */
   adapter?: GameAdapter
 }
@@ -29,6 +32,7 @@ export class OrchestratorService implements OnApplicationBootstrap, OnModuleDest
     manager: GameManager,
     outbox: MoveOutbox,
     bus: EventBus,
+    ingestion: ChatIngestionService,
     @Inject(APP_CONFIG) config: Config,
     @Inject(ORCHESTRATOR_OPTIONS) options: OrchestratorOptions,
   ) {
@@ -51,6 +55,7 @@ export class OrchestratorService implements OnApplicationBootstrap, OnModuleDest
       publish: (event) => bus.publish(event),
       logger: this.logger,
       retryDelayMs: options.retryDelayMs,
+      ingestion,
     })
   }
 
@@ -61,6 +66,7 @@ export class OrchestratorService implements OnApplicationBootstrap, OnModuleDest
       if (record.event === 'START' || (record.event === 'RESUME' && record.to === 'CONNECTING_YOUTUBE')) {
         run(this.loop.onSessionStarted(record.sessionId))
       }
+      if (record.event === 'PAUSE') this.loop.onSessionPaused(record.sessionId)
       if (record.event === 'ABORT' || record.event === 'FAIL') run(this.loop.onSessionEnded(record.sessionId, record.reason ?? record.event))
     })
     await this.loop.start().catch((err: Error) => this.logger.error(`Game loop failed to start: ${err.message}`))

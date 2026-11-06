@@ -15,12 +15,15 @@ export function chooseHardcodedMove(fen: string): string | null {
   return PREFERRED.find((m) => legal.includes(m)) ?? [...legal].sort()[0]
 }
 
-/** Selects the only candidate the orchestrator put forward. Replaced by the real modes in Phase 3. */
-export const hardcodedStrategy: GameModeStrategy = {
+/**
+ * Placeholder selection until Democracy mode (Task 15): the candidate put forward first. With no
+ * audience input that is the hardcoded bot move the loop adds as a fallback.
+ */
+export const firstCandidateStrategy: GameModeStrategy = {
   mode: 'DEMOCRACY',
   select({ candidates }) {
     const [first] = candidates
     if (!first) return { selected: false, reason: 'no candidate' }
-    return { selected: true, candidateId: first.candidateId, canonicalUci: first.canonicalUci, reason: 'hardcoded Phase 1 bot move' }
+    return { selected: true, candidateId: first.candidateId, canonicalUci: first.canonicalUci, reason: 'first candidate (placeholder until a game mode picks)' }
   },
 }

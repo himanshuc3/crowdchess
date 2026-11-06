@@ -671,3 +671,49 @@ In `packages/game-core/src/ingestion/`:
 - A repeat by the same viewer is `REJECTED_DUPLICATE` and does not change `submissionCount`; spamming cannot inflate a move.
 - Because a viewer may put forward up to `maxMovesPerViewer` different moves, "what did this viewer vote for" is ambiguous in Democracy. Task 15 should decide whether a viewer's *latest* submission is their vote (the `Vote` table supports one mutable vote per viewer per round).
 - The advisory lock serialises per round only; different rounds and games proceed in parallel.
+
+---
+
+## Task 14: YouTube Ingestion Integration
+
+### Steps Taken
+1. **`apps/api/src/ingestion/chat-ingestion.service.ts`** (`ChatIngestionService`, the plan's `chat-ingestion.ts`):
+   - `start(sessionId)`: finds the streamer's stored YouTube connection, looks up the selected broadcast's live chat, and begins following it. It resolves once attached, or says why it could not (no connection, broadcast not found or no chat, YouTube unreachable).
+   - Each chat message is looked at **only while the session's round is `OPEN`**; otherwise it is dropped before parsing. Otherwise: `ChatCommandParser` (Task 12, one per session, rate limits reset each round) → `CandidatePipeline` (Task 13, with the Redis dedup cache).
+   - Accepted candidates mark the round dirty; a **`round.updated`** event (candidates with submitter counts, `totalVotes`) is published at most once per `publishIntervalMs` (default 250 ms) so a burst of chat is coalesced. `flush()` sends anything pending just before a round closes.
+   - The chat stream from Task 11 handles polling, rate limits and short outages. If it gives up on a transient error, ingestion reopens it with backoff (up to `maxRestarts`, default 8); the reopened stream reads the gap, which is safe because of message-id and send-time checks. A permanent condition (chat ended/disabled, access revoked, quota spent) or too many restarts stops ingestion; **the game continues** without audience input.
+2. **Game loop changes (`game-loop.ts`):**
+   - `ChatIngestionPort` interface; `GameLoopDeps.ingestion` is optional.
+   - **Setup:** `onSessionStarted` attaches to the chat when the session has a broadcast, then applies `YOUTUBE_CONNECTED`; if attaching fails, the session goes to `FAILED` with the reason in its transition history. A session without a broadcast behaves as in Task 10.
+   - **Rounds:** with the chat attached, `playBotTurn` opens the round for `votingDurationSeconds` and returns, and a deadline timer calls it again. At the deadline the round is closed, the placeholder strategy selects the **first candidate**, and the move goes through the outbox as before. If nobody put a move forward, the hardcoded bot move is added as a fallback (`viewerId: 'bot:fallback'`). Without the chat, rounds still close immediately.
+   - **Lifecycle:** pause stops reading chat (an open round keeps its deadline); resume reattaches; stop/fail, a finished game, and `COMPLETED` all stop it. A restart picks an open round back up (reschedules or finishes it, depending on its deadline).
+3. `firstCandidateStrategy` replaces `hardcodedStrategy` (same logic, honest name; real strategies come in Task 15).
+4. Wiring: `ChatIngestionService` provided by `OrchestratorModule` (which now imports `YoutubeModule`); orchestrator listens for `PAUSE`.
+5. `MockYoutube` message ids are now random by default (see Debugging).
+6. 12 ingestion integration tests; demo `pnpm --filter @crowdchess/api demo:ingestion`.
+
+### CLI Commands Executed
+- `pnpm exec vitest run src/__tests__/ingestion.test.ts` (several times, including isolated with `-t`)
+- `JWT_SECRET=$(openssl rand -hex 32) ENCRYPTION_KEY=$(openssl rand -hex 32) pnpm --filter @crowdchess/api demo:ingestion`
+- `pnpm turbo run build test --force`
+
+### What Was Verified
+- **Full round lifecycle with mock YouTube and mock Lichess:** chat messages (including `!move e5`, chatter, an illegal move, a duplicate-id delivery) produce candidates `e5×2, Nf6×1, c5×1`; the bot has **not** moved while the round is open; at the deadline the first candidate is played; the round ends `CONFIRMED`; stored candidates and chat events match (no chatter, no illegal move, one copy of the duplicate); the dashboard sees `round.opened → round.updated… → CLOSED → SUBMITTING → CONFIRMED` and `move.confirmed`.
+- No audience moves → the bot's own move is played at the deadline, recorded as `bot:fallback`.
+- **Submissions outside a round are refused:** messages sent while the streamer is to move, and after the round closed, create no chat events or candidates.
+- A burst of 15 submissions produced fewer than 10 `round.updated` events, and the last one contained all 15.
+- **Lifecycle:** pause freezes polling (poll count unchanged for 300 ms) and resume restarts it; stop and a finished game stop ingestion; a broadcast that ends stops ingestion while the game continues and the next round is immediate (no voting window); YouTube dropping the connection (6 consecutive 503s, forcing two stream restarts) is recovered and a later submission is accepted; a chat that never recovers is abandoned without affecting the session.
+- **Setup failures:** no YouTube connection → `FAILED` with "no active YouTube connection"; unknown broadcast → `FAILED` with "not found or has no live chat"; no broadcast selected → no YouTube needed.
+- Demo: candidates appear on the WebSocket as chat arrives (`e5×1` → `e5×1 Nf6×1` → `e5×2 Nf6×1` → `… c5×1`), the round closes at +3.5 s, `e5` (alice's, the first) is played, `move.confirmed` follows.
+- Full `turbo build test --force` passes (API 114 tests).
+
+### Debugging Notes
+- **The burst test got 12 of 15, then 0 when run alone.** Cause was test state, not product code: the mock's default message ids (`msg-1`, `msg-2`, …) repeat between runs, but the Redis duplicate cache keeps ids for 15 minutes, so messages in a fresh test run were reported as "already stored". Real YouTube ids are globally unique. Fixes: random default ids in `MockYoutube`, and a per-app Redis prefix (`dedupPrefix`) in tests. A side effect worth knowing: the cache is only safe because the ids are unique.
+- An unused `prisma` destructure in `playBotTurn` was removed.
+
+### Learnings
+- **Two timers close a live round:** `GameManager`'s own (Redis-backed) timer only closes it; the game loop's deadline timer (20 ms later) then selects and sends. Both are idempotent, and either can be lost (restart) without stranding the round, because reconciliation resumes from whatever state it finds.
+- `noVoteBehavior` (`SKIP`/`ABORT`) and `gracePeriodSeconds` settings are not used yet; the fallback move is the placeholder behaviour. Task 15 and Task 23 should wire them.
+- There is no feedback to YouTube chat (the bot does not reply to viewers); acceptance is visible on the dashboard. Replying needs a write scope (`youtube.force-ssl`) and would cost API quota.
+- Ingestion state is per process; with several API workers each would poll the same chat. Same single-worker caveat as the game loop.
+- `totalVotes` in `round.updated` is the sum of `Vote` rows, which stays 0 until Democracy voting (Task 15) decides how audience support is counted; `submissionCount` is what changes now.

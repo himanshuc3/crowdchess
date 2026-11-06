@@ -1,0 +1,238 @@
+import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common'
+import {
+  isTransient,
+  streamChat,
+  type ChatMessage,
+  type ChatStreamOptions,
+  type YoutubeClient,
+} from '@crowdchess/adapters-youtube'
+import type { RoundUpdatedEvent } from '@crowdchess/contracts'
+import { CandidatePipeline, ChatCommandParser } from '@crowdchess/game-core'
+import { ORCHESTRATOR_OPTIONS } from '../config/config.js'
+import { EventBus } from '../events/event-bus.service.js'
+import type { ChatIngestionPort } from '../orchestrator/game-loop.js'
+import { PrismaService } from '../prisma/prisma.service.js'
+import { RedisService } from '../redis/redis.service.js'
+import { YoutubeService } from '../youtube/youtube.service.js'
+import { RedisDedupCache } from './redis-dedup-cache.js'
+
+export interface IngestionOptions {
+  /** Passed to the chat stream (poll interval floor, backoff, retries before giving up a stream). */
+  stream?: Pick<ChatStreamOptions, 'minIntervalMs' | 'maxIntervalMs' | 'maxConsecutiveFailures' | 'backoff'>
+  /** How many times a chat stream that gave up is reopened before ingestion stops for good. */
+  maxRestarts?: number
+  restartBackoffMs?: number
+  /** Dashboards are told about candidate changes at most this often. */
+  publishIntervalMs?: number
+  /** Redis key prefix for the duplicate cache. Tests give each app its own. */
+  dedupPrefix?: string
+}
+
+interface Run {
+  sessionId: string
+  abort: AbortController
+  parser: ChatCommandParser
+  pipeline: CandidatePipeline
+  /** The round the parser's rate-limit history belongs to. */
+  roundId?: string
+  dirtyRoundId?: string
+  publishTimer?: ReturnType<typeof setTimeout>
+}
+
+/**
+ * Reads a session's YouTube live chat and turns messages into move candidates for the open round.
+ *
+ * Messages are looked at only while a round is open: anything that arrives with no open round is
+ * dropped before parsing. Each accepted candidate marks the round "dirty"; a `round.updated` event
+ * is then published, at most once per `publishIntervalMs`, so a flood of chat does not flood
+ * dashboards. The chat stream deals with polling intervals, rate limits and short outages; if it
+ * gives up, it is reopened with backoff, and only a permanent condition (chat ended or disabled,
+ * access revoked, quota spent) or too many restarts stops ingestion. The game carries on either way.
+ */
+@Injectable()
+export class ChatIngestionService implements ChatIngestionPort, OnModuleDestroy {
+  private readonly logger = new Logger('ChatIngestion')
+  private readonly runs = new Map<string, Run>()
+  private readonly cache: RedisDedupCache
+  private readonly options: Required<Pick<IngestionOptions, 'maxRestarts' | 'restartBackoffMs' | 'publishIntervalMs'>> & IngestionOptions
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly youtube: YoutubeService,
+    private readonly bus: EventBus,
+    redis: RedisService,
+    @Inject(ORCHESTRATOR_OPTIONS) options: { ingestion?: IngestionOptions },
+  ) {
+    const o = options.ingestion ?? {}
+    this.cache = new RedisDedupCache(redis.client, o.dedupPrefix)
+    this.options = { maxRestarts: 8, restartBackoffMs: 2_000, publishIntervalMs: 250, ...o }
+  }
+
+  isActive(sessionId: string): boolean {
+    return this.runs.has(sessionId)
+  }
+
+  async start(sessionId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+    if (this.runs.has(sessionId)) return { ok: true }
+
+    const session = await this.prisma.session.findUnique({
+      where: { id: sessionId },
+      select: { streamerUserId: true, youtubeBroadcastId: true },
+    })
+    if (!session?.youtubeBroadcastId) return { ok: false, reason: 'the session has no YouTube broadcast selected' }
+
+    let client: YoutubeClient | null
+    let liveChatId: string | null | undefined
+    try {
+      client = await this.youtube.clientForUser(session.streamerUserId)
+      if (!client) return { ok: false, reason: 'no active YouTube connection; connect your channel again' }
+      const broadcasts = await client.listBroadcasts()
+      liveChatId = broadcasts.find((b) => b.id === session.youtubeBroadcastId)?.liveChatId
+    } catch (err) {
+      return { ok: false, reason: `YouTube is not reachable: ${(err as Error).message}` }
+    }
+    if (!liveChatId) return { ok: false, reason: 'the selected broadcast was not found or has no live chat' }
+
+    const run: Run = {
+      sessionId,
+      abort: new AbortController(),
+      parser: new ChatCommandParser(),
+      pipeline: new CandidatePipeline(this.prisma, { cache: this.cache }),
+    }
+    this.runs.set(sessionId, run)
+    void this.follow(run, client, liveChatId)
+    return { ok: true }
+  }
+
+  stop(sessionId: string): void {
+    const run = this.runs.get(sessionId)
+    if (!run) return
+    run.abort.abort()
+    if (run.publishTimer) clearTimeout(run.publishTimer)
+    this.runs.delete(sessionId)
+  }
+
+  /** Publishes pending candidate changes right now. */
+  async flush(sessionId: string): Promise<void> {
+    const run = this.runs.get(sessionId)
+    if (!run?.dirtyRoundId) return
+    if (run.publishTimer) clearTimeout(run.publishTimer)
+    run.publishTimer = undefined
+    await this.publishUpdate(run)
+  }
+
+  onModuleDestroy(): void {
+    for (const id of [...this.runs.keys()]) this.stop(id)
+  }
+
+  // ─── Following the chat ───
+
+  private async follow(run: Run, client: YoutubeClient, liveChatId: string): Promise<void> {
+    let restarts = 0
+    let firstStream = true
+    while (!run.abort.signal.aborted) {
+      try {
+        const messages = streamChat(client, liveChatId, {
+          signal: run.abort.signal,
+          // Chat from before the session started is not an answer to anything. After a restart the
+          // gap must be read, and the checks on message id and send time keep that safe.
+          skipExisting: firstStream,
+          onRetry: (i) => this.logger.warn(`Session ${run.sessionId}: YouTube chat retry ${i.attempt} in ${i.delayMs}ms`),
+          ...this.options.stream,
+        })
+        firstStream = false
+        for await (const message of messages) {
+          restarts = 0
+          await this.handle(run, message).catch((err: Error) => this.logger.error(`Session ${run.sessionId}: ${err.message}`))
+        }
+      } catch (err) {
+        if (run.abort.signal.aborted) return
+        firstStream = false
+        if (!isTransient(err) || ++restarts > this.options.maxRestarts) {
+          this.logger.warn(`Session ${run.sessionId}: stopped following YouTube chat: ${(err as Error).message}`)
+          this.stop(run.sessionId)
+          return
+        }
+        const delay = Math.min(30_000, this.options.restartBackoffMs * 2 ** (restarts - 1))
+        this.logger.warn(`Session ${run.sessionId}: YouTube chat dropped (${(err as Error).message}); reconnecting in ${delay}ms`)
+        await sleep(delay, run.abort.signal)
+      }
+    }
+  }
+
+  private async handle(run: Run, message: ChatMessage): Promise<void> {
+    // Only look at chat while a round is open.
+    const game = await this.prisma.game.findFirst({
+      where: { sessionId: run.sessionId, status: 'ACTIVE' },
+      orderBy: { createdAt: 'desc' },
+    })
+    const round = game ? await this.prisma.round.findFirst({ where: { gameId: game.id, status: 'OPEN' } }) : null
+    if (!game || !round) return
+
+    if (run.roundId !== round.id) {
+      run.roundId = round.id
+      run.parser.resetRateLimits() // each round is a fresh allowance
+    }
+
+    const parsed = run.parser.parse(
+      {
+        messageId: message.id,
+        viewerId: message.authorChannelId,
+        viewerDisplayName: message.authorDisplayName,
+        text: message.text,
+        publishedAt: message.publishedAt,
+      },
+      { fen: game.currentFen },
+    )
+    if (!parsed.ok) return // chatter, or an attempt that failed; nothing to store
+
+    const outcome = await run.pipeline.processSubmission(parsed, round.id)
+    if (outcome.result === 'ACCEPTED') this.markDirty(run, round.id)
+  }
+
+  // ─── Telling dashboards ───
+
+  private markDirty(run: Run, roundId: string): void {
+    run.dirtyRoundId = roundId
+    if (run.publishTimer) return
+    run.publishTimer = setTimeout(() => {
+      run.publishTimer = undefined
+      void this.publishUpdate(run)
+    }, this.options.publishIntervalMs)
+    run.publishTimer.unref?.()
+  }
+
+  private async publishUpdate(run: Run): Promise<void> {
+    const roundId = run.dirtyRoundId
+    if (!roundId) return
+    run.dirtyRoundId = undefined
+    const candidates = await run.pipeline.getLegalCandidates(roundId)
+    const event: RoundUpdatedEvent = {
+      type: 'round.updated',
+      sessionId: run.sessionId,
+      roundId,
+      candidates: candidates.map((c) => ({
+        candidateId: c.candidateId,
+        canonicalUci: c.canonicalUci,
+        san: c.san,
+        voteCount: c.voteCount,
+        submissionCount: c.submissionCount,
+      })),
+      totalVotes: candidates.reduce((sum, c) => sum + c.voteCount, 0),
+    }
+    await this.bus.publish(event)
+  }
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve()
+    const done = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    signal.addEventListener('abort', done, { once: true })
+  })
+}

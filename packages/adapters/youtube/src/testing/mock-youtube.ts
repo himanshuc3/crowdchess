@@ -118,7 +118,8 @@ export class MockYoutube {
   addMessage(liveChatId: string, m: { text: string; authorChannelId?: string; id?: string; type?: string; authorDisplayName?: string }): MockChatMessage {
     const chat = this.mustChat(liveChatId)
     const message: MockChatMessage = {
-      id: m.id ?? `msg-${chat.messages.length + 1}`,
+      // Unique across runs, like real YouTube ids, so stale state elsewhere (caches) cannot collide.
+      id: m.id ?? `msg-${randomBytes(6).toString('hex')}`,
       authorChannelId: m.authorChannelId ?? 'UCviewer1',
       authorDisplayName: m.authorDisplayName ?? 'Viewer',
       text: m.text,
