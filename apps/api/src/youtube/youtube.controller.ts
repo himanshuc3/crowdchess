@@ -25,7 +25,7 @@ export class YoutubeController {
   }
 
   @Get('broadcasts')
-  broadcasts() {
-    return this.youtube.listBroadcasts()
+  broadcasts(@CurrentUserId() userId: string) {
+    return this.youtube.listBroadcasts(userId)
   }
 }

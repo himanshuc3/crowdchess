@@ -187,6 +187,9 @@ importers:
       '@crowdchess/adapters-lichess':
         specifier: workspace:*
         version: link:../../packages/adapters/lichess
+      '@crowdchess/adapters-youtube':
+        specifier: workspace:*
+        version: link:../../packages/adapters/youtube
       '@crowdchess/chess':
         specifier: workspace:*
         version: link:../../packages/chess
@@ -348,10 +351,23 @@ importers:
         version: 3.2.7(@types/node@22.20.5)(jiti@2.7.0)(tsx@4.23.15)
 
   packages/adapters/youtube:
+    dependencies:
+      '@crowdchess/contracts':
+        specifier: workspace:*
+        version: link:../../contracts
     devDependencies:
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.5
+      tsx:
+        specifier: ^4.19.0
+        version: 4.23.15
       typescript:
         specifier: ^5.7.2
         version: 5.9.3
+      vitest:
+        specifier: ^3.0.0
+        version: 3.2.7(@types/node@22.20.5)(jiti@2.7.0)(tsx@4.23.15)
 
   packages/chess:
     dependencies:

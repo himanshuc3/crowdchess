@@ -544,3 +544,46 @@ Replaced the placeholder `apps/api/src/server.ts` with a NestJS application (Exp
 - The game loop currently runs in one process (it listens for transitions through in-process listeners and one Lichess event stream per process). Running several API workers would need a lock or leader for the loop; the WebSocket fan-out already works across workers.
 - Run it against real Lichess by setting `LICHESS_BOT_TOKEN` (and optionally `LICHESS_BASE_URL`) and starting `pnpm --filter @crowdchess/api dev`; this has only been exercised against the mock so far.
 - `.env.example`: `JWT_SECRET` now documents the 32-character minimum; `LICHESS_BASE_URL` is documented.
+
+---
+
+## Task 11: YouTube Adapter
+
+### Steps Taken
+In `packages/adapters/youtube/src/`:
+1. `errors.ts`: typed errors (`YoutubeAuthError`, `YoutubeChatEndedError`, `YoutubeChatDisabledError`, `YoutubeChatNotFoundError`, `YoutubeRateLimitError` with `retryAfterMs` and `quotaExhausted`, `YoutubeServerError`, `YoutubeNetworkError`) and `isTransient()` (server, network and plain rate-limit errors are retryable; everything else is not).
+2. `oauth.ts`: `YoutubeOAuth` (`authorizationUrl(state)` with offline access and forced consent, `exchangeCode`, `refresh`; error messages carry only Google's error code, never the code, secret or token) and `RefreshingTokenProvider` (reuses the access token until 60 s before expiry, shares one refresh between concurrent callers, `invalidate()`).
+3. `client.ts`: `YoutubeClient`: `getChannelId()`, `listBroadcasts()` (maps YouTube lifecycle states to active/upcoming/completed in the contracts `Broadcast` shape), `pollChat(liveChatId, pageToken)` (keeps only `textMessageEvent`, extracting id, author channel id, text and time). On a 401 it refreshes the token once and retries. Error reasons map to the typed errors above.
+4. `chat.ts`: `streamChat()`, an async generator: follows `nextPageToken`, honours `pollingIntervalMillis` within `[minIntervalMs, maxIntervalMs]`, drops message ids it has already yielded (`BoundedSet`, bounded memory), retries transient errors with bounded exponential backoff (at least the rate-limit's `Retry-After`), gives up after `maxConsecutiveFailures`, throws permanent errors immediately, and stops promptly on abort. `skipExisting` ignores messages that predate polling.
+5. `testing/mock-youtube.ts` (`@crowdchess/adapters-youtube/testing`): mock Google token endpoint and Data API: codes, refresh tokens, expiring access tokens, broadcasts, chats with page tokens, `endChat`/`disableChat`, `failNext`, `repeatWholeChat`, `revokeRefreshTokens`, `expireAccessTokens`.
+7. 36 adapter tests; `pnpm --filter @crowdchess/adapters-youtube demo`.
+
+In `apps/api` (finishing what Task 9 left as 501):
+8. `security/token-cipher.ts`: `TokenCipher` (AES-256-GCM, key derived from `ENCRYPTION_KEY` with HKDF, random IV, versioned format `v1.iv.tag.ciphertext`). Refresh tokens are never stored in the clear.
+9. `YoutubeService`: `connect` uses the adapter's `authorizationUrl`; `callback` consumes the single-use state, exchanges the code, looks up the channel, and upserts `YoutubeConnection` with the encrypted refresh token; `broadcasts` decrypts it and lists broadcasts (hiding finished ones); `clientForUser()` gives chat ingestion (Task 14) a ready client. Revoked access sets the connection to `REVOKED` and answers 401; Google or rate-limit trouble is 503; no connection is 409; a missing `ENCRYPTION_KEY` is 503.
+10. Config: optional `YOUTUBE_API_BASE_URL` and `YOUTUBE_TOKEN_URL`; `.env.example` documents the 32-character `ENCRYPTION_KEY`.
+11. 20 new API tests (14 YouTube routes, 6 cipher), replacing the Task 9 tests that expected 501.
+
+### CLI Commands Executed
+- `pnpm install`; `pnpm add @crowdchess/adapters-youtube@workspace:*` in `apps/api`
+- `pnpm exec vitest run` / `pnpm tsc --noEmit` in the adapter and the API
+- `pnpm --filter @crowdchess/adapters-youtube demo`
+- `pnpm turbo run build test --force`
+
+### What Was Verified
+- OAuth: the consent URL has offline access and the state; a code is exchangeable once; bad or reused codes and wrong client credentials are `YoutubeAuthError` with no secrets in the message; a missing refresh token is reported clearly; refresh works, a revoked token is an auth error.
+- Token provider: reuse until near expiry, one refresh for ten concurrent callers, recovery after a failed refresh.
+- Client: broadcast mapping against the contracts schema, only text messages, page tokens return only newer messages, every chat error reason maps to its typed error, rate limit vs quota exhaustion, one refresh on 401 and no loop when refresh cannot help.
+- Chat stream: ordered delivery, `skipExisting`, **no duplicates even when YouTube returns the whole chat on every poll**, interval bounds, backoff and `Retry-After`, give-up after N failures, failure counter reset on success, typed stop when the chat ends (after delivering earlier messages), no retry for permanent errors, prompt abort.
+- API: end-to-end connect → callback → stored encrypted → broadcasts; state is single-use and tied to the user; tamper-proof cipher.
+- Demo (mock): OAuth, auto-refresh after token expiry, broadcast list, and chat polling that survived a 503 and 15 polls that each repeated the chat, yet every message appeared once and the super chat was skipped.
+- Full `turbo build test`: adapters-youtube 36, api 99.
+
+### Debugging Notes
+- One chat test failed because of its own design: with `skipExisting`, a message that arrives during a failed first poll is treated as pre-existing once the first successful poll happens. The test now uses a stream without `skipExisting`. This is the intended behaviour (document: messages sent before the first successful poll are "existing").
+
+### Learnings
+- Not tested against real Google (no credentials here). Endpoint shapes and error reasons follow the YouTube Data API documentation (`liveChatEnded`, `liveChatDisabled`, `liveChatNotFound`, `rateLimitExceeded`, `quotaExceeded`).
+- YouTube quota is the practical constraint: `liveChatMessages.list` costs units per call, so polling at YouTube's own suggested interval (not faster) matters. `minIntervalMs` only raises the floor.
+- `ENCRYPTION_KEY` is now required in practice to complete a YouTube connection. Key rotation and envelope encryption remain Task 24.
+- The callback currently answers JSON; the setup flow (Task 17) will turn it into a redirect back to the dashboard.

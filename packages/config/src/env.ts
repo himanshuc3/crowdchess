@@ -35,6 +35,9 @@ export const EnvSchema = z.object({
   YOUTUBE_CLIENT_ID: optionalString,
   YOUTUBE_CLIENT_SECRET: optionalString,
   YOUTUBE_REDIRECT_URI: optionalString,
+  /** Overrides for tests and local mock servers. Default to Google's endpoints. */
+  YOUTUBE_API_BASE_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
+  YOUTUBE_TOKEN_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
   ENCRYPTION_KEY: optionalString,
   JWT_SECRET: optionalString,
 })
