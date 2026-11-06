@@ -1,0 +1,92 @@
+import {
+  CreateSessionResponseSchema,
+  GetSessionResponseSchema,
+  type CreateSessionRequest,
+  type CreateSessionResponse,
+  type GetSessionResponse,
+} from '@crowdchess/contracts'
+import { z } from 'zod'
+
+/** A failed API call, with the HTTP status and whatever message the server gave. */
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+    public readonly issues?: { path: string; message: string }[],
+  ) {
+    super(message)
+    this.name = 'ApiError'
+  }
+
+  get unauthorized(): boolean {
+    return this.status === 401
+  }
+}
+
+const SessionControlResponseSchema = z.object({
+  session: z.object({ id: z.string().uuid(), status: z.string(), mode: z.string() }),
+})
+export type SessionControlResponse = z.infer<typeof SessionControlResponseSchema>
+
+const MeResponseSchema = z.object({ user: z.object({ id: z.string().uuid(), displayName: z.string() }) })
+export type Me = z.infer<typeof MeResponseSchema>['user']
+
+export type SessionAction = 'start' | 'pause' | 'resume' | 'stop'
+
+export interface ApiClientOptions {
+  baseUrl?: string
+  fetch?: typeof fetch
+}
+
+/**
+ * Typed access to the CrowdChess API. Every response is checked against the shared contract schema,
+ * so a server that drifts from the contract fails loudly here instead of corrupting the UI later.
+ * Requests are same-origin and carry the session cookie.
+ */
+export function createApiClient({ baseUrl = '', fetch: fetchImpl }: ApiClientOptions = {}) {
+  async function request<S extends z.ZodTypeAny>(path: string, schema: S, init: RequestInit = {}): Promise<z.output<S>> {
+    const doFetch = fetchImpl ?? fetch
+    let res: Response
+    try {
+      res = await doFetch(`${baseUrl}${path}`, {
+        credentials: 'include',
+        ...init,
+        headers: { Accept: 'application/json', ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...init.headers },
+      })
+    } catch (err) {
+      throw new ApiError(0, `Could not reach the server: ${(err as Error).message}`)
+    }
+
+    const text = await res.text()
+    let body: unknown
+    try {
+      body = text ? JSON.parse(text) : null
+    } catch {
+      body = null
+    }
+    if (!res.ok) {
+      const b = (body ?? {}) as { message?: unknown; issues?: { path: string; message: string }[] }
+      throw new ApiError(res.status, typeof b.message === 'string' ? b.message : `Request failed (${res.status})`, b.issues)
+    }
+    const parsed = schema.safeParse(body)
+    if (!parsed.success) throw new ApiError(res.status, 'The server sent a response this app does not understand')
+    return parsed.data
+  }
+
+  const json = (data: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(data) })
+
+  return {
+    me: () => request('/api/auth/me', MeResponseSchema).then((r) => r.user),
+    /** Development sign-in; the server refuses it in production. */
+    devLogin: (displayName: string) =>
+      request('/api/auth/dev-login', MeResponseSchema.extend({ token: z.string() }), json({ displayName })).then((r) => r.user),
+    getSession: (id: string): Promise<GetSessionResponse> => request(`/api/sessions/${id}`, GetSessionResponseSchema),
+    createSession: (input: CreateSessionRequest): Promise<CreateSessionResponse> =>
+      request('/api/sessions', CreateSessionResponseSchema, json(input)),
+    controlSession: (id: string, action: SessionAction): Promise<SessionControlResponse> =>
+      request(`/api/sessions/${id}/${action}`, SessionControlResponseSchema, { method: 'POST' }),
+  }
+}
+
+export type ApiClient = ReturnType<typeof createApiClient>
+export const api: ApiClient = createApiClient()

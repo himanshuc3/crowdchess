@@ -1,9 +1,22 @@
-import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { defineConfig } from 'vitest/config'
+
+// The API (port 3001 by default) is proxied so the browser sees one origin: the session cookie
+// set by the API works for both REST and the WebSocket without any CORS setup.
+const api = process.env.VITE_API_TARGET ?? 'http://localhost:3001'
 
 export default defineConfig({
   plugins: [react()],
   server: {
     port: 3000,
+    proxy: {
+      '/api': { target: api, changeOrigin: true },
+      '/ws': { target: api, ws: true, changeOrigin: true },
+    },
+  },
+  test: {
+    environment: 'jsdom',
+    setupFiles: ['./src/test/setup.ts'],
+    css: false,
   },
 })

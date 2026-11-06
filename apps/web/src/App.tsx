@@ -1,15 +1,32 @@
-// Placeholder: CrowdChess Dashboard
-// This will be replaced with the full Ant Design v5 themed dashboard in Task 16.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { ConfigProvider } from 'antd'
+import { useState } from 'react'
+import { Navigate, Route, Routes } from 'react-router-dom'
+import { AppLayout } from './components/AppLayout'
+import { DashboardPage } from './pages/DashboardPage'
+import { NotFoundPage } from './pages/NotFoundPage'
+import { SetupPage } from './pages/SetupPage'
+import { appTheme } from './theme/theme'
 
-import type { ScaffoldVersion } from '@crowdchess/contracts'
+export function createQueryClient() {
+  return new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false } } })
+}
 
-const version: ScaffoldVersion = '0.0.0'
-
-export function App() {
+/** Providers and routes. The router itself is supplied by `main.tsx` (or by tests). */
+export function App({ queryClient }: { queryClient?: QueryClient }) {
+  const [client] = useState(() => queryClient ?? createQueryClient())
   return (
-    <div style={{ padding: '2rem', fontFamily: 'sans-serif' }}>
-      <h1>CrowdChess Dashboard</h1>
-      <p>Frontend scaffold ready (v{version}). Full UI coming in Phase 3.</p>
-    </div>
+    <ConfigProvider theme={appTheme}>
+      <QueryClientProvider client={client}>
+        <Routes>
+          <Route element={<AppLayout />}>
+            <Route index element={<Navigate to="/setup" replace />} />
+            <Route path="setup" element={<SetupPage />} />
+            <Route path="dashboard/:sessionId" element={<DashboardPage />} />
+            <Route path="*" element={<NotFoundPage />} />
+          </Route>
+        </Routes>
+      </QueryClientProvider>
+    </ConfigProvider>
   )
 }

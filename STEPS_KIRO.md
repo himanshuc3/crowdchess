@@ -800,3 +800,45 @@ Semantics follow the design doc (section 3.2): proposing and voting are separate
 ### Learnings
 - With replacement, "the move a viewer backs" is simply their one valid row; every consumer (Democracy now, Battle Royale scoring and Chaos later) reads the same aggregated list, so the semantics hold across modes. For Battle Royale the winners are the viewers whose *final* proposal was the winning move.
 - `CrowdChess_Product_and_Technical_Design_v1.md` still describes separate voting (section 3.2, 8.2, 8.4). It is the original design document and was left untouched; PLAN.md and the code are the current truth.
+
+---
+
+## Task 16: Frontend Dashboard Skeleton
+
+### Steps Taken
+In `apps/web` (React 19 + Vite 6 + Ant Design 5, strict TypeScript):
+1. **Theme (`src/theme/theme.ts`):** one `ThemeConfig` for the whole app. Palette from the board: deep green primary (`#2f6f4f`, the dark squares) on warm paper (`#f4f1ea`), single accent, soft 8px radius, no default shadows, system font stack. Component overrides for Layout, Menu, Card and Button. No violet.
+2. **API client (`src/api/client.ts`):** typed calls (`me`, `devLogin`, `getSession`, `createSession`, `controlSession`) with **every response validated against the shared contract schemas**; `ApiError` carries status, message and field issues; 401 is detectable; an unreachable server is status 0. Same-origin with credentials.
+3. **Socket (`src/api/socket.ts`):** `ReconnectingSocket`, framework-agnostic. Subscribes to the session when the socket opens and reports `open` only once the server confirms; reconnects with exponential backoff and jitter (500 ms doubling to 15 s, restarting after any successful connection); validates events against `WSEventSchema`; stops for good on close code 4401 (signed out), on a refused subscription, or on `stop()`.
+4. **Hooks:** `useSessionEvents(sessionId, onEvent)` (wraps the socket; the callback may change without reconnecting; changing the id re-subscribes; unmount disconnects); `useSession`, `useMe`, `useDevLogin`, `useCreateSession`, `useSessionControl` (TanStack Query); `useLastSession` (localStorage, safe when storage is blocked).
+5. **Layout and routes:** `AppLayout` (Header with brand and account, collapsible Sider with navigation, Content), routes `/` → `/setup`, `/setup`, `/dashboard/:sessionId`, and a 404 page. `SetupPage` is the frame for Task 17 (steps outline, plus "open a session by id" with validation). `DashboardPage` loads the session and shows game, round and a live event list, with a connection badge (Live / Connecting / Reconnecting / Signed out / Session unavailable). The status tag follows `session.updated` events.
+6. **Dev setup:** `vite.config.ts` proxies `/api` and `/ws` to the API (port 3001), so the browser sees one origin and the session cookie covers REST and WebSocket. Tests run in jsdom with an in-memory `localStorage` and `matchMedia`/`ResizeObserver` stubs.
+7. 55 tests: socket (14), API client (11), hook (9), theme (6), pages and routing (15).
+
+### CLI Commands Executed
+- `pnpm --filter @crowdchess/web add @tanstack/react-query @ant-design/icons zod @crowdchess/contracts` and `add -D vitest jsdom @testing-library/react @testing-library/jest-dom @testing-library/user-event @testing-library/dom`
+- `pnpm tsc --noEmit` and `pnpm exec vitest run` in `apps/web`
+- `pnpm --filter @crowdchess/api start` and `pnpm --filter @crowdchess/web dev` in the background; a Node script through `localhost:3000` (the Vite proxy) for the check below
+- `pnpm turbo run build test --force` (includes `tsc && vite build`)
+
+### What Was Verified
+- **Socket:** subscribes on open and is `open` only after the server's confirmation; valid events delivered in order; junk, non-objects and contract violations dropped; reconnect delays `100, 200, 400, 800, 1000, 1000` ms; backoff resets after a successful connection; re-subscribes on each connection; jitter stays within its bounds; no retry on 4401 or a refused subscription; `stop()` cancels a pending reconnect and ignores late frames; can be restarted.
+- **Hook:** connect, subscribe, deliver; callback changes do not reconnect; reconnect shown as `reconnecting` then `open`; unmount closes; switching session re-subscribes; `null` id does not connect; refusal reason is reported.
+- **API client:** cookie and JSON headers, endpoints for start/pause/resume/stop, base URL, contract mismatch rejected without echoing data, error bodies, non-JSON errors, unreachable server, empty body.
+- **Theme:** tokens inside the provider are ours and differ from the defaults; the brand colour reaches the injected component styles; component overrides present; primary is a green (not violet); ink on paper, muted ink on paper and white on the primary all pass WCAG AA contrast (4.5:1).
+- **Pages:** root redirects to setup; brand, account and navigation present; 404 page; development sign-in; session-id form accepts a UUID and rejects other text; the sidebar link to the last dashboard is disabled until one has been opened and then enabled; dashboard shows session/game, connects to `ws://<host>/ws`, shows Live when confirmed, updates its status from a pushed `session.updated`, says when the user was signed out, handles 404/401, explains empty states, disconnects when leaving.
+- **Dev proxy, with the real API:** through `localhost:3000` a script signed in (cookie set), created a session, opened a WebSocket **with only the cookie**, subscribed, and received `subscribed`, then `session.updated: CONNECTING_YOUTUBE` and `WAITING_FOR_LICHESS_CHALLENGE` after starting the session.
+- Full `turbo build test --force`: web 55 tests; production build succeeds.
+
+### Debugging Notes
+- **Real UI bug found by a test:** the "open a session" form's validator threw the raw `ZodError`, whose message is a JSON dump, so a user typing a bad id would have seen a blob of JSON instead of "That is not a session id". It now uses `safeParse` and throws the readable message.
+- `window.localStorage` is `undefined` under Node 26 + jsdom here. The app's storage helpers already tolerate that (try/catch, per the rule that browser storage may be unavailable); the test setup now supplies an in-memory one.
+- A small type error in a test (a mock with no parameters) fixed with an explicit `_url` parameter.
+
+### Learnings
+- **Not verified visually.** The Claude-in-Chrome extension was not connected in this environment, so no screenshot or on-screen check was done. Theme, layout and the reconnect behaviour are covered by tests and by the proxied end-to-end check above, but how the page *looks* in a browser has not been seen. Worth a quick look: `pnpm --filter @crowdchess/api start` (with `JWT_SECRET`), `pnpm --filter @crowdchess/web dev`, open http://localhost:3000, click "Sign in (development)".
+- The project's `design-taste-frontend` skill targets marketing sites (photos, shader grounds, hero sections), so only its transferable rules were applied: one token system, plain copy, nothing templated, no violet, equal edges, reduced-motion respected. Its tooling was not used.
+- **`react-chessboard` was not installed yet** (the plan lists it for this task). Nothing in the skeleton renders a board, and an unused dependency is worse than adding it in Task 18 where it is first used.
+- The production bundle is 1.1 MB (340 KB gzipped), mostly Ant Design. Route-level code splitting is a Task 25 polish item.
+- `DashboardPage` shows the raw event list as a development aid; Task 18 replaces it with the board, candidate list (with each move's support and its number) and controls, and Task 19 moves live state into a proper store.
+- The dev-login button only appears in dev builds (`import.meta.env.DEV`), matching the server, which refuses `dev-login` in production.
