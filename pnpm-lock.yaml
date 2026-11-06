@@ -328,12 +328,18 @@ importers:
 
   packages/game-core:
     dependencies:
+      '@crowdchess/chess':
+        specifier: workspace:*
+        version: link:../chess
       '@crowdchess/contracts':
         specifier: workspace:*
         version: link:../contracts
       '@crowdchess/database':
         specifier: workspace:*
         version: link:../database
+      '@crowdchess/modes':
+        specifier: workspace:*
+        version: link:../modes
     devDependencies:
       '@types/node':
         specifier: ^22.10.0
@@ -352,6 +358,10 @@ importers:
         version: 3.2.7(@types/node@22.20.5)(jiti@2.7.0)(tsx@4.23.15)
 
   packages/modes:
+    dependencies:
+      '@crowdchess/contracts':
+        specifier: workspace:*
+        version: link:../contracts
     devDependencies:
       typescript:
         specifier: ^5.7.2

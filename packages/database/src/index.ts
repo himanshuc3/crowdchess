@@ -4,6 +4,7 @@
 
 export { prisma, PrismaClient } from './client.js'
 export type {
+  Prisma,
   User,
   YoutubeConnection,
   LichessBotConnection,

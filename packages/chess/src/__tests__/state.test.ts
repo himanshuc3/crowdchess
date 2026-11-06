@@ -6,6 +6,7 @@ import {
   isCheck,
   isCheckmate,
   isGameOver,
+  plyOf,
   isStalemate,
   whoseTurn,
 } from '../index.js'
@@ -87,5 +88,21 @@ describe('applyMove', () => {
 
   it('throws on an illegal move', () => {
     expect(() => applyMove(START, 'e2e5')).toThrow(/Illegal move/)
+  })
+})
+
+describe('plyOf', () => {
+  it('is 0 at the start and counts half-moves', () => {
+    expect(plyOf(START)).toBe(0)
+    let fen = START
+    const expected = [1, 2, 3, 4]
+    for (const [i, uci] of ['e2e4', 'e7e5', 'g1f3', 'b8c6'].entries()) {
+      fen = applyMove(fen, uci)
+      expect(plyOf(fen)).toBe(expected[i])
+    }
+  })
+
+  it('rejects an invalid FEN', () => {
+    expect(() => plyOf('nonsense')).toThrow(InvalidFenError)
   })
 })

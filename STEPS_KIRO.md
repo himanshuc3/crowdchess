@@ -355,3 +355,47 @@ Both run outside the repo, on `127.0.0.1` only. **`docker compose up -d` itself 
 - Tests need Postgres and Redis running. Failures were `Can't reach database server` and ioredis `AggregateError`, not code bugs.
 - NestJS DI needs `emitDecoratorMetadata`, which esbuild-based `tsx` and Vitest don't emit; Task 9 now calls for SWC.
 - The `fastify-best-practise` skill in `.agents/skills` no longer applies to the backend.
+
+---
+
+## Task 7: Game Manager (Turn Orchestration)
+
+### Steps Taken
+1. `packages/modes/src/strategy.ts`: `GameModeStrategy` (`mode`, `select(context)`), `SelectionContext` (round id, FEN, ply, candidates) and `StrategyCandidate` (uci, san, `submissionCount`, `voteCount`). `modes` now depends on `contracts`.
+2. `packages/chess/src/state.ts`: added `plyOf(fen)` (half-move count) with tests.
+3. `packages/game-core/src/game/timer.ts`: `RoundTimer` port (`start(roundId, closesAt, onExpire)`, `cancel`) and `InMemoryRoundTimer`. The Redis-backed timer is wired in with the API (Tasks 9 and 10).
+4. `packages/game-core/src/game/manager.ts`: `GameManager`:
+   - `createGame`, `getGame`, `getRound`, `getActiveRound`
+   - `openRound(gameId)`: needs an ACTIVE game and the bot's turn. It creates an OPEN round for the current ply, starts the timer and emits `round.opened`.
+   - `closeRound(roundId)`: OPEN→CLOSED, cancels the timer, emits `round.closed`.
+   - `selectMove(roundId, strategy)`: CLOSED→SUBMITTING. Re-validates against the game's current position first (stale check, legal-move filter, validates the strategy's answer), or ends the round EXPIRED/SKIPPED.
+   - `confirmRound`, `skipRound`
+   - `syncPosition(gameId, fen)`: stores the new FEN, then reconciles the active round. A round still collecting whose ply changed is SKIPPED. A SUBMITTING round whose move now appears is CONFIRMED, otherwise SKIPPED.
+   - `onEvent(listener)` emits contract-valid `round.opened` / `round.closed` events.
+5. Exported `Prisma` from `@crowdchess/database`.
+6. Tests: `packages/game-core/src/__tests__/manager.test.ts` (25 tests, real PostgreSQL in the `game_core_test` schema, manual timer).
+7. Demo: `pnpm --filter @crowdchess/game-core demo:manager`.
+
+### Design Decisions
+- **Idempotency:** every status change is a guarded `updateMany WHERE status = <expected>`. A second `openRound` for the same OPEN round returns it (`created: false`). A second `closeRound` or `selectMove` returns the existing result without side effects or duplicate events. `Round @@unique([gameId, ply])` backs this up in the database.
+- **One active round per game:** enforced in code (`getActiveRound`) and by the `(gameId, ply)` unique constraint. Five concurrent `openRound` calls produce exactly one round.
+- **Stale candidates are invalidated, not deleted** (`valid=false`, votes removed). This keeps the audit trail and makes it impossible to select them.
+- **`fenBefore` is stored in `Round.resultJson` at selection time.** That lets `syncPosition` check that the bot's move really produced the new position, with no schema change.
+- **Plan said "mock Prisma and Redis".** The real PostgreSQL is already part of the test setup, so the tests use it. Redis sits behind the `RoundTimer` port and is faked, so game-core has no Redis dependency.
+
+### CLI Commands Executed
+- `pnpm install` (new workspace deps: game-core → chess, modes; modes → contracts)
+- `pnpm --filter @crowdchess/game-core exec vitest run`
+- `cp .env.example .env` (the demo script loads `../../.env`; the file is git-ignored)
+- `pnpm --filter @crowdchess/game-core demo:manager`
+- `pnpm turbo run build test`
+
+### What Was Verified
+- 25 manager tests pass: open/close/select lifecycle, idempotency on all three, concurrent opens, wrong turn and inactive game refused, stale position detection, illegal candidates filtered, a rogue strategy answer rejected, streamer-move discarding, bot-move confirmation.
+- Full `turbo build test` passes (game-core 178 tests, chess 44).
+- Demo output: a second `openRound` returned the same round, `selectMove` twice gave SELECTED then ALREADY_SELECTED, a round was CONFIRMED when the position showed the bot's move, and a streamer move SKIPPED a round with `candidate.valid=false` and 0 votes.
+
+### Learnings
+- Because `(gameId, ply)` is unique, a rejected move (`MOVE_REJECTED` reopening the audience round at the same ply) cannot create a second round. Task 10 must resolve a rejection by reusing or reopening the SUBMITTING round, or a later task relaxes the constraint.
+- Round-closed events fire at every end state (CLOSED, SUBMITTING, EXPIRED, SKIPPED, CONFIRMED) because the contract's `status` field already carries the state.
+- `chess.js` leaves the en-passant square out of the FEN unless a capture is possible, so position comparison uses only placement, side to move and castling.

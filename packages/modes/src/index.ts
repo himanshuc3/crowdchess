@@ -2,4 +2,4 @@
 // Game mode strategies: Democracy, Battle Royale, Chaos.
 // Each implements the GameModeStrategy interface.
 
-export {}
+export * from './strategy.js'

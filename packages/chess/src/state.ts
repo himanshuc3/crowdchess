@@ -47,3 +47,10 @@ export function applyMove(fen: string, uci: string): string {
   chess.move({ from: match.from, to: match.to, promotion: match.promotion })
   return chess.fen()
 }
+
+/** Half-move count of the position: 0 at the start, 1 after White's first move, and so on. */
+export function plyOf(fen: string): number {
+  const chess = loadPosition(fen)
+  const fullmove = Number(chess.fen().split(' ')[5])
+  return (fullmove - 1) * 2 + (chess.turn() === 'b' ? 1 : 0)
+}

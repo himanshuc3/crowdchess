@@ -3,3 +3,5 @@
 
 export * from './session/machine.js'
 export * from './session/service.js'
+export * from './game/manager.js'
+export * from './game/timer.js'
