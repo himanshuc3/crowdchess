@@ -399,3 +399,39 @@ Both run outside the repo, on `127.0.0.1` only. **`docker compose up -d` itself 
 - Because `(gameId, ply)` is unique, a rejected move (`MOVE_REJECTED` reopening the audience round at the same ply) cannot create a second round. Task 10 must resolve a rejection by reusing or reopening the SUBMITTING round, or a later task relaxes the constraint.
 - Round-closed events fire at every end state (CLOSED, SUBMITTING, EXPIRED, SKIPPED, CONFIRMED) because the contract's `status` field already carries the state.
 - `chess.js` leaves the en-passant square out of the FEN unless a capture is possible, so position comparison uses only placement, side to move and castling.
+
+---
+
+## Task 8: Lichess Adapter
+
+### Steps Taken
+All in `packages/adapters/lichess/src/`:
+1. `errors.ts`: typed errors: `LichessAuthError` (401/403), `LichessNotFoundError` (404), `LichessRateLimitError` (429, with `retryAfterMs`), `LichessRequestError` (other 4xx), `LichessServerError` (5xx), `LichessNetworkError`, `NdjsonParseError`; `isFatal()` for errors a retry cannot fix.
+2. `ndjson.ts`: `parseNdjson(stream)`, an async generator. It uses a streaming `TextDecoder`, handles lines split across chunks and multi-byte characters split across chunks, skips blank keep-alive lines, accepts CRLF, and parses a final unterminated line.
+3. `events.ts`: Zod schemas for the raw Lichess JSON and normalizers to platform-neutral `IncomingEvent` (`challenge`, `challengeCanceled`, `challengeDeclined`, `gameStart`, `gameFinish`) and `GameStreamEvent` (`gameFull`, `gameState`, `chatLine`, `opponentGone`). Unknown event types are ignored. Raw JSON never leaves the package.
+4. `backoff.ts`: `backoffDelay()` (exponential, capped, jittered) and an abort-aware `realSleep`.
+5. `client.ts`: `LichessClient`: Bearer auth, `getAccount`, `acceptChallenge`, `declineChallenge`, `submitMove`, `resign`, `abort`, `openEventStream`, `openGameStream`. Plain requests retry 429 (honouring `Retry-After`, otherwise one minute), 5xx and network errors, up to `maxRetries`. 400/401/403/404 are never retried. Streams are opened without retries.
+6. `adapter.ts`: `GameAdapter` interface and `LichessGameAdapter` wrapper. `streamIncomingEvents()` and `streamGame(gameId)` are async generators that reconnect with backoff when the connection drops or ends. The failure count resets whenever an event arrives, and they give up after `maxReconnects` consecutive failures. A game stream ends after the game's final state. Auth and not-found errors are thrown immediately. Each reconnect on a game stream starts with a new `gameFull`, so consumers resynchronise.
+7. `testing/mock-lichess.ts` (exported as `@crowdchess/adapters-lichess/testing`): `MockLichess`, an in-process HTTP server that speaks the same NDJSON streams. It replays pending challenges and ongoing games on connect, enforces whose turn it is, and supports `failNext(n, status)` and `dropStreams()`. Task 10 reuses it.
+8. Tests (53): NDJSON parsing (9), event normalization and backoff (15), client with mocked `fetch` (16), adapter against the mock server (13). `scripts/demo.ts`: `pnpm --filter @crowdchess/adapters-lichess demo`.
+
+### CLI Commands Executed
+- `pnpm install` (adds `zod`, `vitest`, `tsx`, `@types/node` to the package)
+- `pnpm exec vitest run` in the package
+- `pnpm tsc --noEmit -p .` (clean)
+- `pnpm --filter @crowdchess/adapters-lichess demo`
+- `pnpm turbo run build test`
+
+### What Was Verified
+- All 53 adapter tests pass: 401/403/404/429/5xx/network handling, Retry-After, exhausted retries, reconnect after a dropped connection, a `gameFull` after reconnect that contains the moves missed while offline, give-up after `maxReconnects`, no reconnect on 404 or a bad token, abort handling.
+- Full `turbo build test` passes.
+- Demo (against the mock): connected to the event stream, received a challenge, accepted it, received `gameStart`, `gameFull`, a streamer move, submitted `e7e5`, survived a dropped connection, and the next `gameFull` carried the move played while offline.
+
+### Debugging Notes
+- The first demo run crashed in the demo script, not the adapter. The reconnect's second `gameFull` re-triggered the "streamer plays e2e4" branch, so the mock correctly refused a second streamer move on the bot's turn. Fixed by acting only on the first `gameFull`. Resyncing on reconnect worked as intended.
+
+### Learnings
+- This has not been run against the real Lichess API (no bot token in this environment). Request paths and event shapes follow the Lichess Bot API documentation; a smoke test with a real `LICHESS_BOT_TOKEN` is worthwhile before the live demo (Task 25).
+- A retried `submitMove` whose first attempt actually succeeded returns 400 "not your turn". Task 10 must treat that error as "check the stream", not as a failed move.
+- Lichess uses the challenge id as the game id on acceptance; the mock does the same.
+- Reconnecting resets the failure count only when an event arrives, so a server that accepts connections and immediately closes them still hits `maxReconnects` instead of looping forever.
