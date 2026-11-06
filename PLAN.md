@@ -23,7 +23,7 @@ CrowdChess turns a livestream audience into an active chess opponent. A YouTube 
 
 From the design document + confirmed technology choices:
 
-- **Backend:** Node.js + TypeScript, Fastify framework, `@fastify/websocket` for real-time gateway
+- **Backend:** Node.js + TypeScript, NestJS framework (Express platform adapter), `@nestjs/websockets` + `@nestjs/platform-ws` for the real-time gateway
 - **Frontend:** React + TypeScript + Vite, Ant Design v5 with custom theme via `ConfigProvider`
 - **Monorepo:** Turborepo + pnpm workspaces, shared TypeScript packages
 - **Database:** PostgreSQL with Prisma ORM (schema, migrations, type-safe client)
@@ -47,7 +47,7 @@ From the design document + confirmed technology choices:
 
 ## Proposed Solution
 
-The system uses a monorepo with shared TypeScript packages, enabling type reuse across backend and frontend. The backend is a Fastify server with REST routes and a WebSocket gateway. It orchestrates the session lifecycle, ingests YouTube chat, validates moves with chess.js, applies mode strategies, and submits moves to Lichess via the Bot API. The frontend is a React + Ant Design dashboard that provides streamer setup, live board display, voting/candidate views, and session controls, receiving real-time updates via WebSocket.
+The system uses a monorepo with shared TypeScript packages, enabling type reuse across backend and frontend. The backend is a NestJS application organized into modules, with REST controllers and a WebSocket gateway. It orchestrates the session lifecycle, ingests YouTube chat, validates moves with chess.js, applies mode strategies, and submits moves to Lichess via the Bot API. The frontend is a React + Ant Design dashboard that provides streamer setup, live board display, voting/candidate views, and session controls, receiving real-time updates via WebSocket.
 
 ### Architecture Diagram
 
@@ -60,8 +60,8 @@ graph TB
         Setup[Setup Flow<br/>YouTube OAuth + Mode Config]
     end
     subgraph "Backend (apps/api)"
-        API[Fastify REST API]
-        WS[WebSocket Gateway]
+        API[NestJS REST Controllers]
+        WS[NestJS WebSocket Gateway]
         GM[Game Manager<br/>Session State Machine + Turn Orchestration]
     end
     subgraph "Shared Packages"
@@ -133,8 +133,9 @@ crowdchess/
 │   │   ├── package.json
 │   │   ├── vite.config.ts
 │   │   └── tsconfig.json
-│   └── api/                      # Fastify backend
-│       ├── src/{routes,ws,services,plugins}/
+│   └── api/                      # NestJS backend
+│       ├── src/{modules,gateway,common}/   # feature modules (controller + service + providers), guards, pipes
+│       │   └── main.ts, app.module.ts
 │       ├── package.json
 │       └── tsconfig.json
 ├── packages/
@@ -374,28 +375,32 @@ Commit: `[Task 8] Lichess Bot API adapter with NDJSON streaming, challenge handl
 
 ---
 
-#### Task 9: Backend API (Fastify + WebSocket)
+#### Task 9: Backend API (NestJS + WebSocket)
 
-Objective: Set up the Fastify server with REST routes, WebSocket gateway, Redis integration, and authentication middleware.
+Objective: Set up the NestJS application with REST controllers, WebSocket gateway, Redis integration, and authentication guards.
 
 Implementation guidance:
-- Fastify with `@fastify/websocket`, `@fastify/cors`, `@fastify/cookie`
-- REST routes: YouTube connect/callback/broadcasts, sessions CRUD, start/pause/stop
+- NestJS (`@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express`) with `@nestjs/websockets` + `@nestjs/platform-ws`; CORS via `app.enableCors()`, cookies via `cookie-parser`; config via `@nestjs/config` wrapping the existing `@crowdchess/config` loader
+- Module layout: `AppModule` composing `SessionsModule`, `YoutubeModule`, `GatewayModule`, `AuthModule`, `PrismaModule`, `RedisModule`, `HealthModule`
+- Decorator metadata: `tsx` and Vitest's default esbuild transform do not emit `emitDecoratorMetadata`, which breaks constructor injection; use `@swc/core` (`unplugin-swc` for Vitest, `nest start --watch` or `tsx` replacement for dev) and enable `experimentalDecorators` + `emitDecoratorMetadata` in `apps/api/tsconfig.json`
+- REST controllers: YouTube connect/callback/broadcasts, sessions CRUD, start/pause/stop
 - WebSocket gateway: session updates, round events, game state, move confirmed, leaderboard
 - Redis pub/sub for multi-worker broadcasting
-- Auth middleware for session control endpoints
-- pino structured logging
-- Prisma and Redis as Fastify decorators
+- Auth guard (`CanActivate`) for session control endpoints
+- pino structured logging via `nestjs-pino`
+- Prisma and Redis as injectable providers (`PrismaService`, `RedisService`) with `OnModuleInit`/`OnModuleDestroy` lifecycle hooks
+- Zod validation of request bodies via a `ZodValidationPipe` reusing `packages/contracts` schemas
+- Wire `SessionStateService` from `packages/game-core` as a provider
 
 Test requirements:
-- Integration tests for each REST route (Fastify `inject`)
+- Integration tests for each REST controller (`@nestjs/testing` `Test.createTestingModule` + `supertest`)
 - Integration tests for WebSocket connection and event delivery
-- Unit tests for auth middleware
+- Unit tests for the auth guard
 - Verify Zod schema validation on request bodies
 
 Demo: Start the API server, create a session, retrieve it, connect a WebSocket client, receive a `session.updated` event.
 
-Commit: `[Task 9] Fastify backend API with REST routes, WebSocket gateway, and Redis pub/sub`
+Commit: `[Task 9] NestJS backend API with REST controllers, WebSocket gateway, and Redis pub/sub`
 
 ---
 
@@ -740,7 +745,7 @@ Implementation guidance:
 - No token/viewer data/internal errors exposed to dashboard
 
 Test requirements:
-- Unit tests for encryption, auth middleware, rate limiting, CSRF, input sanitization
+- Unit tests for encryption, auth guard, rate limiting guard, CSRF, input sanitization
 - Verify tokens not logged or exposed
 
 Demo: Attempt unauthenticated access (rejected), submit above rate limit (rejected), verify encrypted tokens in DB, verify OAuth callback without valid state rejected.

@@ -332,3 +332,26 @@ Both run outside the repo, on `127.0.0.1` only. **`docker compose up -d` itself 
 - An autoincrement `id` on the audit table gives reliable ordering. Several transitions can share a millisecond `createdAt`.
 - Integration tests in different packages share one PostgreSQL. Giving each package its own schema (`?schema=...` in the URL, reset in a Vitest global setup) stops one package's cleanup from deleting another's data mid-test.
 - The Task 4 SAN→UCI→SAN property test took about 4s alone but 10–12s when Turbo ran all packages in parallel, hitting Vitest's 5s default timeout. It was a timeout, not a wrong result. Property tests that exhaustively check positions need an explicit timeout.
+
+---
+
+## Checkpoint: Task 1–6 Verification and Plan Change (Fastify → NestJS)
+
+### Steps Taken
+- Re-verified Tasks 1–6 from a clean `turbo --force` build and test run after resuming.
+- Updated `PLAN.md` and `README.md` to use NestJS (Express adapter, `@nestjs/websockets` + `@nestjs/platform-ws`) instead of Fastify. Changed the requirements, architecture diagram, repo layout, Task 9 and the Task 24 wording (guards instead of middleware).
+
+### CLI Commands Executed
+- `docker start crowdchess-pg` and `docker compose up -d redis`: infrastructure had been stopped.
+- `pnpm --filter @crowdchess/database db:generate`: the Prisma client was stale and missing `SessionTransition` (build error TS2305).
+- `DATABASE_URL=... npx prisma migrate deploy` (in `packages/database`): the dev DB lacked the Task 6 migration (`Session.pausedFrom does not exist`).
+- `pnpm turbo run build test --force`
+
+### What Was Verified
+- All builds pass. Tests pass: config 10, contracts 40, database 20, chess 42, game-core 153, api 8.
+
+### Learnings
+- `turbo build` does not depend on `db:generate`, so a fresh clone or a pulled schema change fails the build until the Prisma client is regenerated. Consider `"build": {"dependsOn": ["^build", "db:generate"]}`.
+- Tests need Postgres and Redis running. Failures were `Can't reach database server` and ioredis `AggregateError`, not code bugs.
+- NestJS DI needs `emitDecoratorMetadata`, which esbuild-based `tsx` and Vitest don't emit; Task 9 now calls for SWC.
+- The `fastify-best-practise` skill in `.agents/skills` no longer applies to the backend.

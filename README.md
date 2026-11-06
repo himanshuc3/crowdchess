@@ -6,7 +6,7 @@ CrowdChess turns a livestream audience from passive viewers into an active chess
 
 ## Tech Stack
 
-- **Backend:** Node.js + TypeScript + Fastify
+- **Backend:** Node.js + TypeScript + NestJS
 - **Frontend:** React + TypeScript + Vite + Ant Design v5
 - **Monorepo:** Turborepo + pnpm workspaces
 - **Database:** PostgreSQL + Prisma
