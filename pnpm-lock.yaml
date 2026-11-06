@@ -184,6 +184,12 @@ importers:
 
   apps/api:
     dependencies:
+      '@crowdchess/adapters-lichess':
+        specifier: workspace:*
+        version: link:../../packages/adapters/lichess
+      '@crowdchess/chess':
+        specifier: workspace:*
+        version: link:../../packages/chess
       '@crowdchess/config':
         specifier: workspace:*
         version: link:../../packages/config
@@ -196,6 +202,9 @@ importers:
       '@crowdchess/game-core':
         specifier: workspace:*
         version: link:../../packages/game-core
+      '@crowdchess/modes':
+        specifier: workspace:*
+        version: link:../../packages/modes
       '@nestjs/common':
         specifier: ^11.2.8
         version: 11.2.8(reflect-metadata@0.2.2)(rxjs@7.8.2)

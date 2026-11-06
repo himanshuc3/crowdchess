@@ -1,5 +1,5 @@
 import { Global, Module, type OnModuleDestroy, type OnModuleInit, Inject } from '@nestjs/common'
-import { GameManager, SessionStateService, toSessionUpdatedEvent } from '@crowdchess/game-core'
+import { GameManager, MoveOutbox, SessionStateService, toSessionUpdatedEvent } from '@crowdchess/game-core'
 import { EventBus } from '../events/event-bus.service.js'
 import { PrismaService } from '../prisma/prisma.service.js'
 import { RedisService } from '../redis/redis.service.js'
@@ -15,10 +15,11 @@ const ROUND_TIMER = Symbol('ROUND_TIMER')
 @Module({
   providers: [
     { provide: SessionStateService, inject: [PrismaService], useFactory: (prisma: PrismaService) => new SessionStateService(prisma) },
+    { provide: MoveOutbox, inject: [PrismaService], useFactory: (prisma: PrismaService) => new MoveOutbox(prisma) },
     { provide: ROUND_TIMER, inject: [RedisService], useFactory: (redis: RedisService) => new RedisRoundTimer(redis.client) },
     { provide: GameManager, inject: [PrismaService, ROUND_TIMER], useFactory: (prisma: PrismaService, timer: RedisRoundTimer) => new GameManager(prisma, timer) },
   ],
-  exports: [SessionStateService, GameManager],
+  exports: [SessionStateService, GameManager, MoveOutbox],
 })
 export class GameModule implements OnModuleInit, OnModuleDestroy {
   private readonly unsubscribe: (() => void)[] = []

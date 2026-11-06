@@ -1,0 +1,534 @@
+import {
+  isFinishedStatus,
+  LichessAuthError,
+  LichessNotFoundError,
+  LichessRequestError,
+  type GameAdapter,
+  type GameStreamEvent,
+  type IncomingEvent,
+  type LichessGameStatus,
+} from '@crowdchess/adapters-lichess'
+import { isCheck, isCheckmate, isGameOver, isStalemate, parseMove, replayMoves, whoseTurn } from '@crowdchess/chess'
+import type { SessionSettings, SessionStatus, WSEvent } from '@crowdchess/contracts'
+import type { Game, PrismaClient, Round } from '@crowdchess/database'
+import {
+  ConcurrentTransitionError,
+  eventsToReach,
+  GameManager,
+  InvalidTransitionError,
+  isTerminal,
+  MoveOutbox,
+  RoundConflictError,
+  SessionNotFoundError,
+  SessionStateService,
+  type SessionEvent,
+} from '@crowdchess/game-core'
+import { chooseHardcodedMove, hardcodedStrategy } from './hardcoded-bot.js'
+
+export interface LoopLogger {
+  log(message: string): void
+  warn(message: string): void
+  error(message: string): void
+  debug(message: string): void
+}
+
+export interface GameLoopDeps {
+  prisma: PrismaClient
+  /** Null when no Lichess token is configured: sessions can be set up but never reach a game. */
+  adapter: GameAdapter | null
+  state: SessionStateService
+  manager: GameManager
+  outbox: MoveOutbox
+  publish: (event: WSEvent) => void | Promise<void>
+  logger: LoopLogger
+  /** How long to wait before re-sending a move after a transient failure. */
+  retryDelayMs?: number
+}
+
+/** What Lichess last said about one game. */
+interface Snapshot {
+  initialFen: string | null
+  moves: string[]
+  status: LichessGameStatus
+  winner?: 'white' | 'black'
+  whiteId?: string
+  blackId?: string
+}
+
+/** One running game. Work for a game goes through `enqueue`, so it never overlaps. */
+interface GameRun {
+  sessionId: string
+  lichessGameId: string
+  abort: AbortController
+  queue: Promise<void>
+  last?: Snapshot
+  timers: Set<ReturnType<typeof setTimeout>>
+  stopped: boolean
+}
+
+/**
+ * The streamer-versus-bot game loop (Phase 1: the bot plays hardcoded moves).
+ *
+ * Lichess is authoritative. Every `gameFull`/`gameState` is turned into a snapshot and passed to
+ * `reconcile`, which brings our records (game position, round, move command, session status) in
+ * line with it, and then, if it is the bot's turn, takes the next step: open a round, put forward
+ * the bot's move, select it, record it in the outbox, send it. Each step checks the state it
+ * finds first, so reconcile can run again after a crash or a reconnect and carry on from where
+ * things stand.
+ */
+export class GameLoop {
+  private readonly runs = new Map<string, GameRun>()
+  private readonly pendingChallenges = new Map<string, string>() // lichess game id -> session id
+  private readonly stopController = new AbortController()
+  private incoming?: Promise<void>
+  private botId?: string
+
+  constructor(private readonly deps: GameLoopDeps) {}
+
+  // ─── Lifecycle ───
+
+  /** Starts listening for challenges and resumes games that were in progress. */
+  async start(): Promise<void> {
+    const { adapter, logger } = this.deps
+    if (!adapter) {
+      logger.warn('LICHESS_BOT_TOKEN is not set: sessions will wait for a challenge that cannot arrive')
+      return
+    }
+    await this.recover()
+    this.incoming = this.incomingLoop(this.stopController.signal)
+  }
+
+  async stop(): Promise<void> {
+    this.stopController.abort()
+    const runs = [...this.runs.values()]
+    for (const run of runs) this.stopRun(run)
+    await Promise.allSettled([this.incoming, ...runs.map((r) => r.queue)])
+  }
+
+  /** Whether a game stream is currently attached for this session. */
+  isRunning(sessionId: string): boolean {
+    return this.runs.has(sessionId)
+  }
+
+  // ─── Session events (from REST or other workers) ───
+
+  /** START was applied: there is no YouTube step yet in Phase 1, so move on to waiting for Lichess. */
+  async onSessionStarted(sessionId: string): Promise<void> {
+    await this.apply(sessionId, { type: 'YOUTUBE_CONNECTED' }, 'YouTube ingestion not enabled yet (Phase 1): skipped')
+  }
+
+  /** The session was aborted or failed: stop following its game and end the game on Lichess. */
+  async onSessionEnded(sessionId: string, reason: string): Promise<void> {
+    const run = this.runs.get(sessionId)
+    if (run) this.stopRun(run)
+
+    const game = await this.deps.prisma.game.findFirst({ where: { sessionId, status: 'ACTIVE' } })
+    if (!game) return
+    const active = await this.deps.manager.getActiveRound(game.id)
+    if (active) {
+      await this.deps.manager.skipRound(active.id, reason)
+      await this.deps.outbox.markFailed(active.id, reason)
+    }
+    await this.deps.prisma.game.update({ where: { id: game.id }, data: { status: 'ABORTED' } })
+
+    // Best effort: leave Lichess tidy. A game with fewer than two moves can be aborted; later it is a resignation.
+    if (game.platformGameId && this.deps.adapter) {
+      const moved = run?.last?.moves.length ?? 0
+      try {
+        await (moved < 2 ? this.deps.adapter.abort(game.platformGameId) : this.deps.adapter.resign(game.platformGameId))
+      } catch (err) {
+        this.deps.logger.warn(`Could not end Lichess game ${game.platformGameId}: ${(err as Error).message}`)
+      }
+    }
+  }
+
+  /** Resumes a paused session, telling the state machine whose turn it is. */
+  async resume(sessionId: string): Promise<void> {
+    const status = await this.deps.state.getState(sessionId)
+    const game = await this.deps.prisma.game.findFirst({ where: { sessionId, status: 'ACTIVE' } })
+    const inGame = status.pausedFrom !== null && ['GAME_READY', 'STREAMER_TURN', 'AUDIENCE_TURN', 'MOVE_SUBMITTING'].includes(status.pausedFrom)
+    if (inGame && game) {
+      const botTurn = whoseTurn(game.currentFen) === game.botColor
+      await this.deps.state.apply(sessionId, { type: 'RESUME', turn: botTurn ? 'AUDIENCE' : 'STREAMER' }, 'streamer pressed Resume')
+    } else {
+      await this.deps.state.apply(sessionId, { type: 'RESUME' }, 'streamer pressed Resume')
+    }
+    const run = this.runs.get(sessionId)
+    if (run?.last) {
+      const snapshot = run.last
+      this.enqueue(run, () => this.reconcile(run, snapshot))
+    }
+  }
+
+  // ─── Incoming events (challenges, game starts) ───
+
+  private async recover(): Promise<void> {
+    const games = await this.deps.prisma.game.findMany({
+      where: {
+        status: 'ACTIVE',
+        platformGameId: { not: null },
+        session: { status: { in: ['GAME_READY', 'STREAMER_TURN', 'AUDIENCE_TURN', 'MOVE_SUBMITTING', 'PAUSED'] } },
+      },
+    })
+    for (const game of games) {
+      this.deps.logger.log(`Resuming game ${game.platformGameId} for session ${game.sessionId}`)
+      this.startRun(game.sessionId, game.platformGameId!)
+    }
+  }
+
+  private async incomingLoop(signal: AbortSignal): Promise<void> {
+    try {
+      for await (const event of this.deps.adapter!.streamIncomingEvents(signal)) {
+        try {
+          await this.handleIncoming(event)
+        } catch (err) {
+          this.deps.logger.error(`Failed to handle ${event.type}: ${(err as Error).message}`)
+        }
+      }
+    } catch (err) {
+      if (!signal.aborted) this.deps.logger.error(`Lichess event stream stopped: ${(err as Error).message}`)
+    }
+  }
+
+  private async handleIncoming(event: IncomingEvent): Promise<void> {
+    const { adapter, prisma } = this.deps
+    if (!adapter) return
+
+    if (event.type === 'challenge') {
+      const sessionId = event.variant === 'standard' ? await this.findSessionForChallenge(event.challenger.id) : null
+      if (!sessionId) {
+        const why = event.variant === 'standard' ? 'no session is waiting for a challenge from this player' : `variant ${event.variant} is not supported`
+        this.deps.logger.log(`Declining challenge ${event.challengeId}: ${why}`)
+        await adapter.declineChallenge(event.challengeId, event.variant === 'standard' ? 'generic' : 'standard').catch(() => {})
+        return
+      }
+      this.pendingChallenges.set(event.challengeId, sessionId)
+      try {
+        await adapter.acceptChallenge(event.challengeId)
+      } catch (err) {
+        this.pendingChallenges.delete(event.challengeId)
+        this.deps.logger.warn(`Could not accept challenge ${event.challengeId}: ${(err as Error).message}`)
+        return
+      }
+      // Lichess uses the challenge id as the game id. Record it now so a restart can find the game.
+      await prisma.game.create({ data: { sessionId, platformGameId: event.challengeId } })
+      await this.apply(sessionId, { type: 'CHALLENGE_ACCEPTED' }, `challenge ${event.challengeId} from ${event.challenger.name} accepted`)
+      return
+    }
+
+    if (event.type === 'gameStart') {
+      const sessionId = this.pendingChallenges.get(event.gameId) ?? (await this.sessionForGame(event.gameId))
+      this.pendingChallenges.delete(event.gameId)
+      if (!sessionId || this.runs.has(sessionId)) return
+      this.startRun(sessionId, event.gameId)
+    }
+  }
+
+  /** The waiting session this challenger is for: an exact username match first, otherwise any session with no username set. */
+  private async findSessionForChallenge(challengerId: string): Promise<string | null> {
+    const waiting = await this.deps.prisma.session.findMany({
+      where: { status: 'WAITING_FOR_LICHESS_CHALLENGE' },
+      orderBy: { createdAt: 'asc' },
+    })
+    const wanted = (s: { settingsJson: unknown }) =>
+      ((s.settingsJson as Partial<SessionSettings> | null)?.streamerLichessUsername ?? '').toLowerCase()
+    const exact = waiting.find((s) => wanted(s) === challengerId.toLowerCase())
+    if (exact) return exact.id
+    return waiting.find((s) => wanted(s) === '')?.id ?? null
+  }
+
+  private async sessionForGame(lichessGameId: string): Promise<string | null> {
+    const game = await this.deps.prisma.game.findFirst({
+      where: { platformGameId: lichessGameId, status: 'ACTIVE' },
+      select: { sessionId: true },
+    })
+    return game?.sessionId ?? null
+  }
+
+  // ─── One game ───
+
+  private startRun(sessionId: string, lichessGameId: string): void {
+    if (this.runs.has(sessionId)) return
+    const run: GameRun = {
+      sessionId,
+      lichessGameId,
+      abort: new AbortController(),
+      queue: Promise.resolve(),
+      timers: new Set(),
+      stopped: false,
+    }
+    this.runs.set(sessionId, run)
+    void this.followGame(run)
+  }
+
+  private stopRun(run: GameRun): void {
+    run.stopped = true
+    run.abort.abort()
+    for (const timer of run.timers) clearTimeout(timer)
+    run.timers.clear()
+    if (this.runs.get(run.sessionId) === run) this.runs.delete(run.sessionId)
+  }
+
+  /** Runs `work` after everything queued before it; failures are logged, not propagated. */
+  private enqueue(run: GameRun, work: () => Promise<void>): Promise<void> {
+    run.queue = run.queue.then(async () => {
+      if (run.stopped) return
+      try {
+        await work()
+      } catch (err) {
+        this.deps.logger.error(`Game ${run.lichessGameId}: ${(err as Error).stack ?? (err as Error).message}`)
+      }
+    })
+    return run.queue
+  }
+
+  private async followGame(run: GameRun): Promise<void> {
+    const { adapter, logger } = this.deps
+    try {
+      for await (const event of adapter!.streamGame(run.lichessGameId, run.abort.signal)) {
+        await this.enqueue(run, () => this.onGameEvent(run, event))
+        if (run.stopped) break
+      }
+    } catch (err) {
+      if (!run.abort.signal.aborted) {
+        logger.error(`Game stream for ${run.lichessGameId} failed: ${(err as Error).message}`)
+        await this.apply(run.sessionId, { type: 'FAIL' }, `lost the Lichess game stream: ${(err as Error).message}`)
+      }
+    } finally {
+      this.stopRun(run)
+    }
+  }
+
+  private async onGameEvent(run: GameRun, event: GameStreamEvent): Promise<void> {
+    if (event.type === 'gameFull') {
+      run.last = {
+        initialFen: event.initialFen,
+        moves: event.moves,
+        status: event.status,
+        winner: event.winner,
+        whiteId: event.white?.id,
+        blackId: event.black?.id,
+      }
+    } else if (event.type === 'gameState') {
+      run.last = { ...(run.last ?? { initialFen: null }), moves: event.moves, status: event.status, winner: event.winner }
+    } else {
+      if (event.type === 'opponentGone') this.deps.logger.log(`Game ${run.lichessGameId}: opponent ${event.gone ? 'left' : 'is back'}`)
+      return
+    }
+    await this.reconcile(run, run.last)
+  }
+
+  /** Brings our records in line with Lichess's snapshot, then takes the bot's next step if it is due. */
+  private async reconcile(run: GameRun, snapshot: Snapshot): Promise<void> {
+    const { prisma, manager, outbox, state } = this.deps
+    const session = await prisma.session.findUnique({ where: { id: run.sessionId } })
+    if (!session || isTerminal(session.status as SessionStatus)) {
+      this.stopRun(run)
+      return
+    }
+
+    const game = await this.ensureGame(run, snapshot)
+    const replay = replayMoves(snapshot.initialFen, snapshot.moves)
+    await prisma.gameEvent.create({
+      data: {
+        gameId: game.id,
+        eventType: snapshot.moves.length === 0 ? 'GAME_FULL' : 'GAME_STATE',
+        payloadJson: { moves: snapshot.moves, status: snapshot.status, ...(snapshot.winner ? { winner: snapshot.winner } : {}) },
+        platformEventAt: new Date(),
+      },
+    })
+
+    // Finished: record it, close out anything open, and end the session.
+    if (isFinishedStatus(snapshot.status)) {
+      const active = await manager.getActiveRound(game.id)
+      if (active) {
+        await manager.skipRound(active.id, `game ended (${snapshot.status})`)
+        await outbox.markFailed(active.id, `game ended (${snapshot.status})`)
+      }
+      await prisma.game.update({
+        where: { id: game.id },
+        data: { currentFen: replay.fen, status: snapshot.status === 'aborted' || snapshot.status === 'noStart' ? 'ABORTED' : 'COMPLETED', lastPlatformEventAt: new Date() },
+      })
+      await this.publishGameState(session.id, game.id, replay, true)
+      await this.apply(session.id, { type: 'GAME_ENDED' }, `game ended: ${snapshot.status}${snapshot.winner ? `, ${snapshot.winner} won` : ''}`)
+      this.stopRun(run)
+      return
+    }
+
+    // The position is authoritative: store it, and settle any round it affects.
+    const synced = await manager.syncPosition(game.id, replay.fen)
+    for (const roundId of synced.skippedRoundIds) await outbox.markFailed(roundId, 'position changed under the move')
+    await this.publishGameState(session.id, game.id, replay, false)
+    if (synced.confirmedRoundId) {
+      const round = await manager.getRound(synced.confirmedRoundId)
+      await outbox.markConfirmed(round.id)
+      const uci = round.selectedMove!
+      await this.deps.publish({
+        type: 'move.confirmed',
+        sessionId: session.id,
+        gameId: game.id,
+        roundId: round.id,
+        moveUci: uci,
+        moveSan: replay.san.at(-1) ?? uci,
+        fen: replay.fen,
+      })
+    }
+
+    const current = await state.getState(session.id)
+    if (current.status === 'PAUSED') return // keep recording the game, but do not act
+
+    const botTurn = whoseTurn(replay.fen) === game.botColor
+    const active = await manager.getActiveRound(game.id)
+    const waitingOnLichess = botTurn && active?.status === 'SUBMITTING'
+    const target: SessionStatus = !botTurn ? 'STREAMER_TURN' : waitingOnLichess ? 'MOVE_SUBMITTING' : 'AUDIENCE_TURN'
+    if (!(await this.drive(session.id, target))) return
+
+    if (botTurn) await this.playBotTurn(run, game, replay.fen)
+  }
+
+  /** Opens the round, puts forward the bot's move, selects it and sends it. Safe to repeat from any point. */
+  private async playBotTurn(run: GameRun, game: Game, fen: string): Promise<void> {
+    const { prisma, manager, outbox } = this.deps
+
+    let round: Round | null = await manager.getActiveRound(game.id)
+    if (!round) {
+      try {
+        round = (await manager.openRound(game.id, { durationMs: 1_000 })).round
+      } catch (err) {
+        if (err instanceof RoundConflictError) {
+          this.deps.logger.warn(`Game ${run.lichessGameId}: ${err.message}; waiting for Lichess`)
+          return
+        }
+        throw err
+      }
+    }
+
+    if (round.status === 'OPEN') {
+      const uci = chooseHardcodedMove(fen)
+      if (!uci) return // no legal move; Lichess will end the game
+      await prisma.moveCandidate.upsert({
+        where: { roundId_viewerId_canonicalUci: { roundId: round.id, viewerId: 'bot:hardcoded', canonicalUci: uci } },
+        create: { roundId: round.id, viewerId: 'bot:hardcoded', canonicalUci: uci, san: parseMove(uci, fen).san },
+        update: {},
+      })
+      round = await manager.closeRound(round.id)
+    }
+
+    if (round.status === 'CLOSED') {
+      const result = await manager.selectMove(round.id, hardcodedStrategy)
+      if (result.outcome !== 'SELECTED' && result.outcome !== 'ALREADY_SELECTED') {
+        this.deps.logger.warn(`Game ${run.lichessGameId}: round ${round.id} ended without a move (${result.outcome})`)
+        return
+      }
+      round = await manager.getRound(round.id)
+    }
+
+    if (round.status !== 'SUBMITTING' || !round.selectedMove) return
+    if (!(await this.drive(run.sessionId, 'MOVE_SUBMITTING'))) return
+    await outbox.enqueue({ roundId: round.id, gameId: game.id, uci: round.selectedMove })
+    await this.dispatch(run, round.id)
+  }
+
+  /** Sends a PENDING command to Lichess. Anything else (already sent, confirmed, failed) is left alone. */
+  private async dispatch(run: GameRun, roundId: string): Promise<void> {
+    const { adapter, outbox, manager, logger } = this.deps
+    const command = await outbox.get(roundId)
+    if (!command || command.status !== 'PENDING') return
+
+    try {
+      await adapter!.submitMove(run.lichessGameId, command.uci)
+      await outbox.markSent(roundId)
+    } catch (err) {
+      const message = (err as Error).message
+      if (err instanceof LichessRequestError) {
+        // Lichess refused the move (illegal, or not our turn): it will not succeed on retry.
+        logger.warn(`Game ${run.lichessGameId}: Lichess rejected ${command.uci}: ${message}`)
+        await outbox.markFailed(roundId, message)
+        await manager.skipRound(roundId, 'LICHESS_REJECTED')
+        await this.apply(run.sessionId, { type: 'MOVE_REJECTED' }, `Lichess rejected ${command.uci}: ${message}`)
+      } else if (err instanceof LichessAuthError || err instanceof LichessNotFoundError) {
+        logger.error(`Game ${run.lichessGameId}: cannot send move: ${message}`)
+        await outbox.markFailed(roundId, message)
+        await this.apply(run.sessionId, { type: 'FAIL' }, `cannot send moves to Lichess: ${message}`)
+      } else {
+        // Network trouble or Lichess down. The command stays PENDING and is tried again shortly.
+        logger.warn(`Game ${run.lichessGameId}: sending ${command.uci} failed, will retry: ${message}`)
+        await outbox.recordRetryableError(roundId, message)
+        const timer = setTimeout(() => {
+          run.timers.delete(timer)
+          void this.enqueue(run, () => this.dispatch(run, roundId))
+        }, this.deps.retryDelayMs ?? 5_000)
+        timer.unref?.()
+        run.timers.add(timer)
+      }
+    }
+  }
+
+  // ─── Helpers ───
+
+  private async ensureGame(run: GameRun, snapshot: Snapshot): Promise<Game> {
+    const { prisma, adapter } = this.deps
+    let game = await prisma.game.findFirst({
+      where: { sessionId: run.sessionId, platformGameId: run.lichessGameId },
+      orderBy: { createdAt: 'desc' },
+    })
+    game ??= await prisma.game.create({ data: { sessionId: run.sessionId, platformGameId: run.lichessGameId } })
+
+    // The first gameFull tells us which colour the bot has.
+    if (snapshot.whiteId && snapshot.blackId) {
+      this.botId ??= (await adapter!.getAccount()).id
+      const botColor = snapshot.whiteId === this.botId ? 'white' : 'black'
+      if (game.botColor !== botColor) game = await prisma.game.update({ where: { id: game.id }, data: { botColor } })
+    }
+    return game
+  }
+
+  private publishGameState(sessionId: string, gameId: string, replay: ReturnType<typeof replayMoves>, finished: boolean) {
+    return this.deps.publish({
+      type: 'game.state',
+      sessionId,
+      gameId,
+      fen: replay.fen,
+      turn: whoseTurn(replay.fen),
+      moveList: replay.san,
+      isCheck: isCheck(replay.fen),
+      isCheckmate: isCheckmate(replay.fen),
+      isStalemate: isStalemate(replay.fen),
+      isGameOver: finished || isGameOver(replay.fen),
+    })
+  }
+
+  /**
+   * Moves the session through the game-loop events needed to reach `target`.
+   * Returns false if it could not get there (paused, ended, or another writer changed it first),
+   * in which case the caller should stop and let the next Lichess event drive things again.
+   */
+  private async drive(sessionId: string, target: SessionStatus): Promise<boolean> {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const current = await this.deps.state.getState(sessionId)
+      if (current.status === target) return true
+      const path = eventsToReach(current.status, target)
+      if (!path || path.length === 0) return false
+      try {
+        await this.deps.state.apply(sessionId, { type: path[0] } as SessionEvent, 'following the Lichess game')
+      } catch (err) {
+        if (err instanceof ConcurrentTransitionError || err instanceof InvalidTransitionError) continue
+        throw err
+      }
+    }
+    return false
+  }
+
+  /** Applies one event, ignoring the case where the session has already moved on. */
+  private async apply(sessionId: string, event: SessionEvent, reason: string): Promise<void> {
+    try {
+      await this.deps.state.apply(sessionId, event, reason)
+    } catch (err) {
+      if (err instanceof InvalidTransitionError || err instanceof ConcurrentTransitionError || err instanceof SessionNotFoundError) {
+        this.deps.logger.debug(`Skipped ${event.type} for ${sessionId}: ${(err as Error).message}`)
+        return
+      }
+      throw err
+    }
+  }
+}

@@ -30,6 +30,8 @@ export const EnvSchema = z.object({
 
   // Optional until the tasks that use them (Lichess: Task 8, YouTube: Task 11, security: Task 24).
   LICHESS_BOT_TOKEN: optionalString,
+  /** Override for tests and local mock servers; defaults to https://lichess.org. */
+  LICHESS_BASE_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
   YOUTUBE_CLIENT_ID: optionalString,
   YOUTUBE_CLIENT_SECRET: optionalString,
   YOUTUBE_REDIRECT_URI: optionalString,

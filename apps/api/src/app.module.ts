@@ -3,12 +3,14 @@ import { APP_FILTER } from '@nestjs/core'
 import type { Config } from '@crowdchess/config'
 import { LoggerModule } from 'nestjs-pino'
 import { AuthModule } from './auth/auth.module.js'
-import { APP_CONFIG, DEFAULT_EVENT_CHANNEL, EVENT_CHANNEL } from './config/config.js'
+import { APP_CONFIG, DEFAULT_EVENT_CHANNEL, EVENT_CHANNEL, ORCHESTRATOR_OPTIONS } from './config/config.js'
 import { DomainExceptionFilter } from './common/domain-exception.filter.js'
 import { EventsModule } from './events/events.module.js'
 import { GameModule } from './game/game.module.js'
 import { RealtimeModule } from './gateway/realtime.module.js'
 import { HealthModule } from './health/health.module.js'
+import { OrchestratorModule } from './orchestrator/orchestrator.module.js'
+import type { OrchestratorOptions } from './orchestrator/orchestrator.service.js'
 import { PrismaModule } from './prisma/prisma.module.js'
 import { RedisModule } from './redis/redis.module.js'
 import { SessionsModule } from './sessions/sessions.module.js'
@@ -19,6 +21,7 @@ export interface AppModuleOptions {
   /** Pub/sub channel for dashboard events. Tests use a unique one. */
   eventChannel?: string
   logLevel?: string
+  orchestrator?: OrchestratorOptions
 }
 
 @Module({})
@@ -39,6 +42,7 @@ export class AppModule {
         EventsModule,
         AuthModule,
         GameModule,
+        OrchestratorModule,
         SessionsModule,
         YoutubeModule,
         RealtimeModule,
@@ -46,10 +50,11 @@ export class AppModule {
       ],
       providers: [
         { provide: APP_CONFIG, useValue: options.config },
+        { provide: ORCHESTRATOR_OPTIONS, useValue: options.orchestrator ?? {} },
         { provide: EVENT_CHANNEL, useValue: options.eventChannel ?? DEFAULT_EVENT_CHANNEL },
         { provide: APP_FILTER, useClass: DomainExceptionFilter },
       ],
-      exports: [APP_CONFIG, EVENT_CHANNEL],
+      exports: [APP_CONFIG, EVENT_CHANNEL, ORCHESTRATOR_OPTIONS],
       global: true,
     }
   }

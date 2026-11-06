@@ -15,6 +15,8 @@ import { parseNdjson } from './ndjson.js'
  * keeping this interface small lets tests substitute a fake.
  */
 export interface GameAdapter {
+  /** The bot account this adapter plays as. */
+  getAccount(): Promise<{ id: string; username: string }>
   /** Challenges and game start/finish notices for the bot account. Reconnects on its own. */
   streamIncomingEvents(signal?: AbortSignal): AsyncGenerator<IncomingEvent>
   acceptChallenge(challengeId: string): Promise<void>
@@ -59,6 +61,9 @@ export class LichessGameAdapter implements GameAdapter {
     this.onBadEvent = options.onBadEvent ?? (() => {})
   }
 
+  getAccount() {
+    return this.client.getAccount()
+  }
   acceptChallenge(challengeId: string) {
     return this.client.acceptChallenge(challengeId)
   }

@@ -7,6 +7,7 @@ import {
   isCheckmate,
   isGameOver,
   plyOf,
+  replayMoves,
   isStalemate,
   whoseTurn,
 } from '../index.js'
@@ -104,5 +105,38 @@ describe('plyOf', () => {
 
   it('rejects an invalid FEN', () => {
     expect(() => plyOf('nonsense')).toThrow(InvalidFenError)
+  })
+})
+
+describe('replayMoves', () => {
+  it('returns the start position for no moves', () => {
+    expect(replayMoves(null, [])).toEqual({ fen: START, san: [], lastMover: null })
+  })
+
+  it('returns SAN, the final position and who moved last', () => {
+    const result = replayMoves(null, ['e2e4', 'e7e5', 'g1f3'])
+    expect(result.san).toEqual(['e4', 'e5', 'Nf3'])
+    expect(result.lastMover).toBe('white')
+    expect(whoseTurn(result.fen)).toBe('black')
+    expect(plyOf(result.fen)).toBe(3)
+  })
+
+  it('handles castling, promotion and en passant in UCI', () => {
+    const castle = replayMoves(null, ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'g8f6', 'e1g1'])
+    expect(castle.san.at(-1)).toBe('O-O')
+    const ep = replayMoves(null, ['e2e4', 'a7a6', 'e4e5', 'd7d5', 'e5d6'])
+    expect(ep.san.at(-1)).toBe('exd6')
+    const promo = replayMoves('8/P6k/8/8/8/8/8/K7 w - - 0 1', ['a7a8q'])
+    expect(promo.san[0]).toMatch(/^a8=Q/)
+  })
+
+  it('starts from a custom FEN', () => {
+    const fen = '4k3/8/8/8/8/8/8/4K2R w K - 0 1'
+    expect(replayMoves(fen, ['e1g1']).san).toEqual(['O-O'])
+  })
+
+  it('throws when a move is illegal', () => {
+    expect(() => replayMoves(null, ['e2e5'])).toThrow(/Illegal move e2e5/)
+    expect(() => replayMoves(null, ['e2e4', 'e2e4'])).toThrow(/Illegal move/)
   })
 })

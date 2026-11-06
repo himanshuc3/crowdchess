@@ -153,3 +153,37 @@ export function isTerminal(status: SessionStatus | null): boolean {
 export function isInGame(status: SessionStatus | null): boolean {
   return (IN_GAME_STATUSES as readonly (SessionStatus | null)[]).includes(status)
 }
+
+/**
+ * The forward events that carry a session from one in-game status to another, shortest first.
+ * Returns [] when already there and null when `to` cannot be reached by forward events.
+ *
+ * The game loop uses this to bring the session in line with what Lichess reports (Lichess is
+ * authoritative), even when it missed intermediate steps, e.g. a restart in the middle of a turn.
+ */
+export function eventsToReach(from: SessionStatus, to: SessionStatus): SessionEventType[] | null {
+  if (from === to) return []
+  const queue: { status: SessionStatus; path: SessionEventType[] }[] = [{ status: from, path: [] }]
+  const seen = new Set<SessionStatus>([from])
+  while (queue.length > 0) {
+    const { status, path } = queue.shift()!
+    for (const [type, [source, target]] of Object.entries(FORWARD) as [SessionEventType, [SessionStatus, SessionStatus]][]) {
+      if (source !== status || seen.has(target)) continue
+      // START and the setup events are driven by the setup flow, not by position changes.
+      if (!GAME_LOOP_EVENTS.has(type)) continue
+      const next = [...path, type]
+      if (target === to) return next
+      seen.add(target)
+      queue.push({ status: target, path: next })
+    }
+  }
+  return null
+}
+
+const GAME_LOOP_EVENTS: ReadonlySet<SessionEventType> = new Set([
+  'GAME_STARTED',
+  'STREAMER_MOVED',
+  'MOVE_SELECTED',
+  'MOVE_CONFIRMED',
+  'MOVE_REJECTED',
+])

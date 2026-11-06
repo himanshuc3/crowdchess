@@ -21,3 +21,6 @@ export function resolveJwtSecret(config: Config): string {
   if (config.NODE_ENV === 'production') throw new Error('JWT_SECRET is required in production')
   return randomBytes(32).toString('hex')
 }
+
+/** Injection token for tuning the orchestrator (tests use fast backoff). */
+export const ORCHESTRATOR_OPTIONS = Symbol('ORCHESTRATOR_OPTIONS')

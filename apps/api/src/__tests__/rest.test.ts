@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
 import request from 'supertest'
 import {
   CreateSessionResponseSchema,
@@ -164,15 +164,21 @@ describe('GET /api/sessions', () => {
 })
 
 describe('session controls', () => {
-  it('start moves DRAFT to CONNECTING_YOUTUBE and records the transition', async () => {
+  it('start moves DRAFT to CONNECTING_YOUTUBE, then on to waiting for a Lichess challenge', async () => {
     const { token } = await login()
     const { id } = await newSession(token)
     const res = await http().post(`/api/sessions/${id}/start`).set(bearer(token)).expect(200)
     expect(StartSessionResponseSchema.parse(res.body).session.status).toBe('CONNECTING_YOUTUBE')
 
+    // The game loop takes the next setup step by itself (there is no YouTube step yet in Phase 1).
     const prisma = server.app.get(PrismaService)
-    const rows = await prisma.sessionTransition.findMany({ where: { sessionId: id } })
-    expect(rows).toMatchObject([{ fromStatus: 'DRAFT', toStatus: 'CONNECTING_YOUTUBE', event: 'START' }])
+    await vi.waitFor(async () => {
+      const rows = await prisma.sessionTransition.findMany({ where: { sessionId: id }, orderBy: { id: 'asc' } })
+      expect(rows.map((r) => [r.fromStatus, r.toStatus, r.event])).toEqual([
+        ['DRAFT', 'CONNECTING_YOUTUBE', 'START'],
+        ['CONNECTING_YOUTUBE', 'WAITING_FOR_LICHESS_CHALLENGE', 'YOUTUBE_CONNECTED'],
+      ])
+    })
   })
 
   it('pause and stop follow the state machine', async () => {
@@ -216,5 +222,40 @@ describe('DELETE /api/sessions/:id', () => {
     await http().delete(`/api/sessions/${running.id}`).set(bearer(token)).expect(409)
     await http().post(`/api/sessions/${running.id}/stop`).set(bearer(token)).expect(200)
     await http().delete(`/api/sessions/${running.id}`).set(bearer(token)).expect(204)
+  })
+})
+
+describe('racing the game loop', () => {
+  it('pausing immediately after starting is never rejected, and resuming still reaches the Lichess wait', async () => {
+    const { token } = await login()
+    for (let i = 0; i < 8; i++) {
+      const { id } = await newSession(token)
+      await http().post(`/api/sessions/${id}/start`).set(bearer(token)).expect(200)
+      await http().post(`/api/sessions/${id}/pause`).set(bearer(token)).expect(200) // no 409 from the loop's own step
+      const resumed = await http().post(`/api/sessions/${id}/resume`).set(bearer(token)).expect(200)
+      expect(['CONNECTING_YOUTUBE', 'WAITING_FOR_LICHESS_CHALLENGE']).toContain(resumed.body.session.status)
+      // Whichever step the pause interrupted, setup carries on to waiting for a challenge.
+      await vi.waitFor(async () => {
+        const res = await http().get(`/api/sessions/${id}`).set(bearer(token))
+        expect(res.body.session.status).toBe('WAITING_FOR_LICHESS_CHALLENGE')
+      })
+    }
+  })
+
+  it('resuming a session that was paused before the setup step ran carries on to waiting for Lichess', async () => {
+    const { token } = await login()
+    const { id } = await newSession(token)
+    // As if PAUSE had beaten the loop's own YOUTUBE_CONNECTED step.
+    await server.app.get(PrismaService).session.update({
+      where: { id },
+      data: { status: 'PAUSED', pausedFrom: 'CONNECTING_YOUTUBE' },
+    })
+
+    const resumed = await http().post(`/api/sessions/${id}/resume`).set(bearer(token)).expect(200)
+    expect(resumed.body.session.status).toBe('CONNECTING_YOUTUBE')
+    await vi.waitFor(async () => {
+      const res = await http().get(`/api/sessions/${id}`).set(bearer(token))
+      expect(res.body.session.status).toBe('WAITING_FOR_LICHESS_CHALLENGE')
+    })
   })
 })

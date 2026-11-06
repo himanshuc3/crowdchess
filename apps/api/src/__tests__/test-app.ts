@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net'
 import type { NestExpressApplication } from '@nestjs/platform-express'
 import { loadConfig, type Config } from '@crowdchess/config'
 import { createApp } from '../create-app.js'
+import type { OrchestratorOptions } from '../orchestrator/orchestrator.service.js'
 import { TEST_DATABASE_URL } from './test-db.js'
 
 export const TEST_JWT_SECRET = 'test-secret-test-secret-test-secret-123'
@@ -30,11 +31,12 @@ export interface TestApp {
  * Pass a shared `eventChannel` to simulate several workers on one pub/sub channel.
  */
 export async function startTestApp(
-  options: { config?: Config; eventChannel?: string } = {},
+  options: { config?: Config; eventChannel?: string; orchestrator?: OrchestratorOptions } = {},
 ): Promise<TestApp> {
   const app = await createApp({
     config: options.config ?? testConfig(),
     eventChannel: options.eventChannel ?? `test:events:${randomUUID()}`,
+    orchestrator: options.orchestrator,
   })
   await app.listen(0, '127.0.0.1')
   const { port } = app.getHttpServer().address() as AddressInfo

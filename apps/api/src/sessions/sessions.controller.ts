@@ -40,6 +40,12 @@ export class SessionsController {
     return this.sessions.control(userId, id, { type: 'PAUSE' }, 'streamer pressed Pause')
   }
 
+  @Post(':id/resume')
+  @HttpCode(200)
+  resume(@CurrentUserId() userId: string, @Param('id', ParseUUIDPipe) id: string) {
+    return this.sessions.resume(userId, id)
+  }
+
   @Post(':id/stop')
   @HttpCode(200)
   stop(@CurrentUserId() userId: string, @Param('id', ParseUUIDPipe) id: string) {

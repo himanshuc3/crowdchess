@@ -129,9 +129,30 @@ model Round {
   chatEvents      ChatEvent[]
   moveCandidates  MoveCandidate[]
   votes           Vote[]
+  moveCommand     MoveCommand?
 
   // Only one active round per game at a time (status guard enforced in app logic)
   @@unique([gameId, ply])
+}
+
+// ─── MoveCommand: Durable outbox entry for the move the bot must play ───
+// Written before the move is sent to Lichess, so a crash between "selected" and "sent" can be
+// recovered. One per round (unique roundId): a round produces at most one bot move.
+
+model MoveCommand {
+  id         String    @id @default(uuid())
+  roundId    String    @unique
+  gameId     String
+  uci        String
+  status     String    @default("PENDING") // PENDING | SENT | CONFIRMED | FAILED
+  attempts   Int       @default(0)
+  lastError  String?
+  createdAt  DateTime  @default(now())
+  sentAt     DateTime?
+
+  round Round @relation(fields: [roundId], references: [id], onDelete: Cascade)
+
+  @@index([gameId, status])
 }
 
 // ─── ChatEvent: Deduplicated normalized chat event audit ───

@@ -20,6 +20,7 @@ interface MockGame {
 interface MockChallenge {
   id: string
   challenger: { id: string; name: string }
+  variant: string
   resolved: boolean
 }
 
@@ -40,6 +41,10 @@ export class MockLichess {
   readonly declined: string[] = []
   /** Number of times each stream path has been opened. */
   readonly connections = new Map<string, number>()
+  /** When true, moves are accepted but not announced on the game stream until `emitState` is called. */
+  suppressStatePush = false
+  /** Which colour the bot gets in games created by accepting a challenge. */
+  botColorOnAccept: 'white' | 'black' = 'black'
 
   private readonly challenges = new Map<string, MockChallenge>()
   private readonly eventStreams = new Set<ServerResponse>()
@@ -75,6 +80,11 @@ export class MockLichess {
     for (let i = 0; i < count; i++) this.failures.push({ status, ...options })
   }
 
+  /** Removes any failures queued by `failNext` that have not fired yet. */
+  clearFailures(): void {
+    this.failures.length = 0
+  }
+
   /** Closes every open stream, as a network drop would. */
   dropStreams(): void {
     for (const res of this.eventStreams) res.destroy()
@@ -86,8 +96,8 @@ export class MockLichess {
   }
 
   /** The streamer challenges the bot. Delivered to the event stream, or on connect if none is open. */
-  sendChallenge(id: string, challenger = { id: 'streamer', name: 'Streamer' }): void {
-    this.challenges.set(id, { id, challenger, resolved: false })
+  sendChallenge(id: string, challenger = { id: 'streamer', name: 'Streamer' }, variant = 'standard'): void {
+    this.challenges.set(id, { id, challenger, variant, resolved: false })
     this.pushEvent(challengeEvent(this.challenges.get(id)!))
   }
 
@@ -109,6 +119,17 @@ export class MockLichess {
       streams: new Set(),
     })
     this.pushEvent({ type: 'gameStart', game: { gameId, id: gameId, fullId: `${gameId}abcd` } })
+  }
+
+  /**
+   * Announces the game's current state on its stream, or `moves` if given (e.g. a repeat of an
+   * earlier state, as Lichess sends for draw offers).
+   */
+  emitState(gameId: string, moves?: string[]): void {
+    const game = this.mustGame(gameId)
+    const state = this.stateOf(game)
+    const payload = moves ? { ...state, moves: moves.join(' ') } : state
+    for (const res of game.streams) res.write(`${JSON.stringify(payload)}\n`)
   }
 
   /** The streamer (the non-bot side) plays a move. */
@@ -174,6 +195,7 @@ export class MockLichess {
   }
 
   private pushGameState(game: MockGame): void {
+    if (this.suppressStatePush) return
     for (const res of game.streams) res.write(`${JSON.stringify(this.stateOf(game))}\n`)
   }
 
@@ -231,7 +253,7 @@ export class MockLichess {
       if (match[2] === 'accept') {
         this.accepted.push(challenge.id)
         // Lichess creates the game with the challenge id as the game id.
-        this.startGame(challenge.id, { streamerId: challenge.challenger.id })
+        this.startGame(challenge.id, { streamerId: challenge.challenger.id, botColor: this.botColorOnAccept })
       } else {
         this.declined.push(challenge.id)
       }
@@ -274,7 +296,7 @@ function challengeEvent(c: MockChallenge) {
       status: 'created',
       challenger: c.challenger,
       rated: false,
-      variant: { key: 'standard' },
+      variant: { key: c.variant },
       speed: 'blitz',
       color: 'white',
     },

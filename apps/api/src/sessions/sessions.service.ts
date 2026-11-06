@@ -6,8 +6,9 @@ import {
   type GetSessionResponse,
   type SessionStatus,
 } from '@crowdchess/contracts'
-import { isTerminal, SessionStateService, type SessionEvent } from '@crowdchess/game-core'
+import { ConcurrentTransitionError, isTerminal, SessionStateService, type SessionEvent } from '@crowdchess/game-core'
 import type { Game, Round, Session } from '@crowdchess/database'
+import { OrchestratorService } from '../orchestrator/orchestrator.service.js'
 import { PrismaService } from '../prisma/prisma.service.js'
 
 @Injectable()
@@ -15,6 +16,7 @@ export class SessionsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly state: SessionStateService,
+    private readonly orchestrator: OrchestratorService,
   ) {}
 
   async create(userId: string, input: CreateSessionRequest) {
@@ -50,10 +52,28 @@ export class SessionsService {
     }
   }
 
-  /** Applies a streamer-initiated event. Invalid transitions surface as 409 via the domain filter. */
+  /**
+   * Applies a streamer-initiated event and reports the status that event produced (not whatever
+   * the game loop has moved the session to since). Invalid transitions surface as 409 via the
+   * domain filter. If the game loop changes the session between our read and write, the event is
+   * validated again against the new state, so a click is not rejected by a race it cannot see.
+   */
   async control(userId: string, sessionId: string, event: SessionEvent, reason: string) {
     await this.findOwned(userId, sessionId)
-    await this.state.apply(sessionId, event, reason)
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const record = await this.state.apply(sessionId, event, reason)
+        return { session: { id: sessionId, status: record.to, mode: record.mode } }
+      } catch (err) {
+        if (!(err instanceof ConcurrentTransitionError) || attempt >= 3) throw err
+      }
+    }
+  }
+
+  /** Resumes a paused session; the orchestrator supplies whose turn it is. */
+  async resume(userId: string, sessionId: string) {
+    await this.findOwned(userId, sessionId)
+    await this.orchestrator.resume(sessionId)
     const updated = await this.findOwned(userId, sessionId)
     return { session: { id: updated.id, status: updated.status, mode: updated.mode as GameMode } }
   }

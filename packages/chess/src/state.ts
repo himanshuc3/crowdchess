@@ -1,3 +1,4 @@
+import { validateMove } from './moves.js'
 import { loadPosition } from './position.js'
 
 export { InvalidFenError } from './position.js'
@@ -53,4 +54,32 @@ export function plyOf(fen: string): number {
   const chess = loadPosition(fen)
   const fullmove = Number(chess.fen().split(' ')[5])
   return (fullmove - 1) * 2 + (chess.turn() === 'b' ? 1 : 0)
+}
+
+export interface Replay {
+  /** Position after the last move. */
+  fen: string
+  /** Every move in SAN, in order. */
+  san: string[]
+  /** The side that played the last move, or null if there were none. */
+  lastMover: Side | null
+}
+
+/**
+ * Plays UCI moves from a start position (the standard one if `initialFen` is null) and returns
+ * the final position and SAN list. Throws if any move is illegal, which means the move list and
+ * start position do not belong together.
+ */
+export function replayMoves(initialFen: string | null, uciMoves: readonly string[]): Replay {
+  let fen = initialFen ?? 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
+  const san: string[] = []
+  let lastMover: Side | null = null
+  for (const uci of uciMoves) {
+    const parsed = validateMove(uci, fen)
+    if (!parsed.valid) throw new Error(`Illegal move ${uci} (${parsed.reason}) in position ${fen}`)
+    lastMover = whoseTurn(fen)
+    san.push(parsed.move.san)
+    fen = applyMove(fen, parsed.move.uci)
+  }
+  return { fen, san, lastMover }
 }

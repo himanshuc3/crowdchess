@@ -3,6 +3,7 @@ import { SessionStatusSchema, type SessionStatus } from '@crowdchess/contracts'
 import {
   canTransition,
   checkTransition,
+  eventsToReach,
   InvalidTransitionError,
   SESSION_EVENT_TYPES,
   TERMINAL_STATUSES,
@@ -160,5 +161,44 @@ describe('errors', () => {
         expect(result.next.pausedFrom !== null).toBe(result.next.status === 'PAUSED')
       }
     }
+  })
+})
+
+describe('eventsToReach', () => {
+  it('is empty when already there', () => {
+    expect(eventsToReach('STREAMER_TURN', 'STREAMER_TURN')).toEqual([])
+  })
+
+  it.each([
+    ['GAME_READY', 'STREAMER_TURN', ['GAME_STARTED']],
+    ['STREAMER_TURN', 'AUDIENCE_TURN', ['STREAMER_MOVED']],
+    ['AUDIENCE_TURN', 'MOVE_SUBMITTING', ['MOVE_SELECTED']],
+    ['MOVE_SUBMITTING', 'STREAMER_TURN', ['MOVE_CONFIRMED']],
+    ['MOVE_SUBMITTING', 'AUDIENCE_TURN', ['MOVE_REJECTED']],
+    ['AUDIENCE_TURN', 'STREAMER_TURN', ['MOVE_SELECTED', 'MOVE_CONFIRMED']],
+    ['STREAMER_TURN', 'MOVE_SUBMITTING', ['STREAMER_MOVED', 'MOVE_SELECTED']],
+    ['GAME_READY', 'AUDIENCE_TURN', ['GAME_STARTED', 'STREAMER_MOVED']],
+  ] as [SessionStatus, SessionStatus, SessionEventType[]][])('%s → %s', (from, to, expected) => {
+    expect(eventsToReach(from, to)).toEqual(expected)
+  })
+
+  it('every returned path is actually valid when applied in order', () => {
+    const inGame: SessionStatus[] = ['GAME_READY', 'STREAMER_TURN', 'AUDIENCE_TURN', 'MOVE_SUBMITTING']
+    for (const from of inGame) {
+      for (const to of ['STREAMER_TURN', 'AUDIENCE_TURN', 'MOVE_SUBMITTING'] as SessionStatus[]) {
+        const path = eventsToReach(from, to)
+        expect(path, `${from} → ${to}`).not.toBeNull()
+        let state: SessionState = { status: from, pausedFrom: null }
+        for (const type of path!) state = transition(state, { type } as SessionEvent)
+        expect(state.status).toBe(to)
+      }
+    }
+  })
+
+  it('does not use setup events to reach a status, and cannot go back to setup', () => {
+    expect(eventsToReach('STREAMER_TURN', 'GAME_READY')).toBeNull()
+    expect(eventsToReach('DRAFT', 'STREAMER_TURN')).toBeNull()
+    expect(eventsToReach('PAUSED', 'STREAMER_TURN')).toBeNull()
+    expect(eventsToReach('COMPLETED', 'STREAMER_TURN')).toBeNull()
   })
 })

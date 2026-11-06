@@ -5,11 +5,13 @@ import type { Config } from '@crowdchess/config'
 import cookieParser from 'cookie-parser'
 import { Logger } from 'nestjs-pino'
 import { AppModule } from './app.module.js'
+import type { OrchestratorOptions } from './orchestrator/orchestrator.service.js'
 
 export interface CreateAppOptions {
   config: Config
   eventChannel?: string
   logLevel?: string
+  orchestrator?: OrchestratorOptions
   /** Origins allowed to call the API from a browser (the dashboard). */
   corsOrigins?: string[]
 }

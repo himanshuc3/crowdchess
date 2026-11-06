@@ -57,6 +57,8 @@ export const SessionSettingsSchema = z.object({
   tieBreak: z.enum(['RANDOM', 'DETERMINISTIC']).default('RANDOM'),
   noVoteBehavior: z.enum(['SKIP', 'ABORT']).default('SKIP'),
   maxCandidatesPerRound: z.number().int().positive().default(50),
+  /** Lichess username the streamer challenges from; used to match an incoming challenge to this session. */
+  streamerLichessUsername: z.string().trim().min(1).max(40).optional(),
 })
 export type SessionSettings = z.infer<typeof SessionSettingsSchema>
 

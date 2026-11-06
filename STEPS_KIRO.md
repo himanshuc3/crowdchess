@@ -482,3 +482,65 @@ Replaced the placeholder `apps/api/src/server.ts` with a NestJS application (Exp
 - The sign-in (`dev-login`) is a development stand-in. Real authentication and rate limiting belong to Task 24 and the setup flow (Task 17).
 - Tests that touch PostgreSQL use their own schema per package (`api_test`), which stops cross-package interference when Turbo runs packages in parallel.
 - The `.env.example` placeholders for `ENCRYPTION_KEY` are still short; Task 24 will validate them.
+
+---
+
+## Task 10: Core Game Loop Integration
+
+### Steps Taken
+1. **Durable move command (outbox).** New Prisma model `MoveCommand` (`roundId` unique, `uci`, `status` PENDING | SENT | CONFIRMED | FAILED, `attempts`, `lastError`, `sentAt`) and migration `20261106200454_move_commands`. `packages/game-core/src/game/outbox.ts` (`MoveOutbox`): `enqueue` (upsert; an existing command is never overwritten), `markSent`, `recordRetryableError`, `markFailed`, `markConfirmed`, `unfinished`. The unique `roundId` is what makes "a round produces at most one bot move" hold even when selection or sending is retried.
+2. **Pure state-machine helper.** `eventsToReach(from, to)` in `machine.ts`: the shortest list of game-loop events between two in-game statuses (e.g. `AUDIENCE_TURN → STREAMER_TURN` is `MOVE_SELECTED, MOVE_CONFIRMED`). It lets the loop follow Lichess even after missing intermediate steps.
+3. **Chess helper.** `replayMoves(initialFen, uciMoves)` returns the final FEN, the SAN list and who moved last.
+4. **Lichess adapter.** `GameAdapter.getAccount()` (the loop needs the bot's id to know its colour). `MockLichess` gained `botColorOnAccept`, challenge variants, `clearFailures()`, `emitState()` and `suppressStatePush`.
+5. **Config and contracts.** Optional `LICHESS_BASE_URL`; optional `streamerLichessUsername` on session settings, so an incoming challenge can be matched to a session.
+6. **The game loop** (`apps/api/src/orchestrator/game-loop.ts`, a plain class; `orchestrator.service.ts` is the thin Nest wrapper):
+   - Listens to Lichess's event stream. A challenge is accepted only if a session is `WAITING_FOR_LICHESS_CHALLENGE` for that player (exact username match first, else a session with no username) and the variant is standard; otherwise it is declined. After accepting, it records a `Game` row at once so a restart can find the game.
+   - `gameStart` attaches a game-stream follower for that session. Each `gameFull`/`gameState` goes through one serial queue per game into `reconcile`.
+   - **`reconcile` makes our records match Lichess**: replay the moves to get the FEN, `GameManager.syncPosition` (settles the round: CONFIRMED if the bot's move appears, SKIPPED if the position changed), mark the outbox command accordingly, publish `game.state` (and `move.confirmed`), then drive the session status to what the position implies (`STREAMER_TURN` or `AUDIENCE_TURN`, or stay in `MOVE_SUBMITTING` while a move is outstanding). A finished game closes any open round and ends the session (`GAME_ENDED`).
+   - **If it is the bot's turn, `playBotTurn`** opens the round, adds the hardcoded bot candidate, closes the round, selects through `GameManager.selectMove`, enqueues the outbox command, and sends it. Every step checks what already exists, so it can be repeated from any point.
+   - **Sending:** `dispatch` only sends a PENDING command. Transient failures (network, 5xx after the client's own retries) leave it PENDING and re-try later. A 4xx from Lichess marks it FAILED, SKIPs the round and applies `MOVE_REJECTED`. Auth/not-found errors fail the session.
+   - Pause: positions are still recorded but no round is opened and nothing is sent. `POST /api/sessions/:id/resume` supplies the current turn to the state machine and reconciles again.
+   - Stop (`ABORT`/`FAIL`): stop following the game, skip any open round, mark the game ABORTED, and abort (fewer than 2 moves) or resign on Lichess.
+   - Restart: on boot, games that are ACTIVE and whose session is in a game status are re-attached, and the first `gameFull` reconciles them.
+7. `START` now triggers the next setup step (`YOUTUBE_CONNECTED`, since there is no YouTube ingestion yet in Phase 1), so a started session goes straight to waiting for a challenge. `hardcoded-bot.ts` is the Phase 1 move choice (first legal of a short preference list, so tests can predict it).
+8. `apps/api/scripts/game-demo.ts` (`pnpm --filter @crowdchess/api demo:game`).
+
+### CLI Commands Executed
+- `prisma migrate diff --from-schema-datamodel <old> --to-schema-datamodel <new> --script` into a new migration folder, then `DATABASE_URL=… prisma migrate deploy` and `prisma generate` (same approach as Task 6; `migrate dev` hangs without a terminal)
+- `pnpm add @crowdchess/adapters-lichess@workspace:* @crowdchess/chess@workspace:* @crowdchess/modes@workspace:*` in `apps/api`
+- `pnpm exec vitest run src/__tests__/game-loop.test.ts` (and the other suites) in `apps/api`
+- mutation checks (below)
+- `JWT_SECRET=$(openssl rand -hex 32) pnpm --filter @crowdchess/api demo:game`
+- `pnpm turbo run build test --force`
+
+### What Was Verified
+- **Game loop integration tests (13, real PostgreSQL + Redis + `MockLichess`):**
+  - Streamer moves, bot responds, game continues: `e2e4 → e7e5`, `g1f3 → g8f6`. Rounds ended CONFIRMED, commands CONFIRMED with one attempt each, the stored FEN equals the Lichess move list, and the dashboard WebSocket received the full ordered `session.updated`/`round.*`/`game.state`/`move.confirmed` sequence.
+  - Bot with White moves first.
+  - **Game completion:** Lichess resignation → session COMPLETED, game COMPLETED, `endedAt` set, final `game.state` has `isGameOver`, the follower detaches.
+  - Challenges from the wrong player or for a non-standard variant are declined; the right one is accepted.
+  - Transient failures: two 503s on the move endpoint → the command is retried and exactly one move is played (`attempts: 3`).
+  - Lichess refusal (400): command FAILED, round SKIPPED, session back to AUDIENCE_TURN, nothing is resent.
+  - A repeated position while a move is awaiting confirmation does not resend it.
+  - Pause records moves but the bot waits; resume makes it move. Stop aborts the Lichess game.
+  - **Backend restart recovery (3 tests):** (a) crash with the move selected but not sent → the new process sends it once; (b) crash after the move was already played → the new process confirms it from the stream and never sends it again; (c) the streamer moves while the API is down → the new process answers.
+- **Mutation checks** (temporarily breaking the code to see the tests fail): disabling position-based confirmation fails 4 tests; removing the PENDING-only guard in `dispatch` initially did **not** fail any test, so the "repeated position" test was added and then caught it; removing the concurrent-transition retry or the resume-into-setup fix fails their new tests.
+- Demo output (mock Lichess): start → challenge accepted → three streamer moves each answered by the bot (`e5`, `Nf6`, `Nc6`) with the WebSocket printing `session.updated`, `round.*`, `game.state` and `move.confirmed` in order → resignation → `COMPLETED`.
+- Full `turbo build test --force`: config 11, contracts 40, adapters-lichess 53, database 20, game-core 196, chess 49, api 86.
+
+### Debugging Notes
+- **Task 9 tests broke** because `START` now continues to `WAITING_FOR_LICHESS_CHALLENGE` on its own. Digging into the failures found real problems, not just stale assertions:
+  - `POST …/start` re-read the session after applying the event, so it sometimes returned the later status. It now returns the status that event produced (`TransitionRecord.to`).
+  - A streamer's Pause could get a spurious **409** if the game loop's own transition committed between its read and write. `SessionsService.control` now re-validates against the fresh state (up to 3 attempts).
+  - A Pause that landed before the setup step left the session paused mid-setup, and Resume never advanced it. A RESUME back into `CONNECTING_YOUTUBE` now triggers the setup step again.
+  - Two assertions (exact single `session.updated`, empty event list) were over-specified and are now robust.
+- A test position for `replayMoves` castling was illegal (black king attacking f1); fixed the position, not the code.
+- First cut of the game-loop test file had a dynamic `await import` inside a non-async callback and a leftover query; cleaned up.
+
+### Learnings
+- Following Lichess instead of sequencing our own steps makes crash recovery nearly free: the same `reconcile` runs on a fresh process, and each step looks at what already exists before acting.
+- A retried send that succeeded the first time gets a 400 "not your turn" from Lichess. The loop avoids this by confirming from the stream first and by never sending a command that is not PENDING.
+- **Known limitation (planned for Task 23):** if Lichess refuses a move, the round for that ply is SKIPPED and cannot be reopened, because `Round` is unique on `(gameId, ply)`. The session returns to `AUDIENCE_TURN` and waits; the bot will not try a different move until Task 23 adds that.
+- The game loop currently runs in one process (it listens for transitions through in-process listeners and one Lichess event stream per process). Running several API workers would need a lock or leader for the loop; the WebSocket fan-out already works across workers.
+- Run it against real Lichess by setting `LICHESS_BOT_TOKEN` (and optionally `LICHESS_BASE_URL`) and starting `pnpm --filter @crowdchess/api dev`; this has only been exercised against the mock so far.
+- `.env.example`: `JWT_SECRET` now documents the 32-character minimum; `LICHESS_BASE_URL` is documented.

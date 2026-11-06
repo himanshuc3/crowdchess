@@ -117,4 +117,10 @@ describe('loadConfig', () => {
       process.env = saved
     }
   })
+
+  it('accepts an optional LICHESS_BASE_URL and rejects a non-URL', () => {
+    expect(loadConfig(VALID).LICHESS_BASE_URL).toBeUndefined()
+    expect(loadConfig({ ...VALID, LICHESS_BASE_URL: 'http://127.0.0.1:9999' }).LICHESS_BASE_URL).toBe('http://127.0.0.1:9999')
+    expect(issuesFor({ ...VALID, LICHESS_BASE_URL: 'not a url' }).map((i) => i.variable)).toContain('LICHESS_BASE_URL')
+  })
 })

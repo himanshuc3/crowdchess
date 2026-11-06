@@ -12,6 +12,7 @@ export type {
   SessionTransition,
   Game,
   Round,
+  MoveCommand,
   ChatEvent,
   MoveCandidate,
   Vote,
