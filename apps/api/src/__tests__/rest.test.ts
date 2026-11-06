@@ -1,0 +1,220 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import request from 'supertest'
+import {
+  CreateSessionResponseSchema,
+  GetSessionResponseSchema,
+  PauseSessionResponseSchema,
+  StartSessionResponseSchema,
+  StopSessionResponseSchema,
+} from '@crowdchess/contracts'
+import { PrismaService } from '../prisma/prisma.service.js'
+import { startTestApp, testConfig, type TestApp } from './test-app.js'
+
+let server: TestApp
+const http = () => request(server.url)
+
+beforeAll(async () => {
+  server = await startTestApp()
+})
+afterAll(async () => {
+  await server.close()
+})
+
+async function login(name = 'Streamer') {
+  const res = await http().post('/api/auth/dev-login').send({ displayName: name }).expect(200)
+  return { token: res.body.token as string, userId: res.body.user.id as string }
+}
+const bearer = (token: string) => ({ Authorization: `Bearer ${token}` })
+
+async function newSession(token: string, body: object = { mode: 'DEMOCRACY' }) {
+  const res = await http().post('/api/sessions').set(bearer(token)).send(body).expect(201)
+  return CreateSessionResponseSchema.parse(res.body).session
+}
+
+describe('auth', () => {
+  it('dev-login returns a token, sets an HttpOnly cookie, and /me works with either', async () => {
+    const res = await http().post('/api/auth/dev-login').send({ displayName: 'Ada' }).expect(200)
+    expect(res.body.user.displayName).toBe('Ada')
+    const cookie = (res.headers['set-cookie'] as unknown as string[])[0]
+    expect(cookie).toMatch(/cc_session=/)
+    expect(cookie).toMatch(/HttpOnly/i)
+    expect(cookie).toMatch(/SameSite=Lax/i)
+
+    await http().get('/api/auth/me').set(bearer(res.body.token)).expect(200).expect((r) => expect(r.body.user.displayName).toBe('Ada'))
+    await http().get('/api/auth/me').set('Cookie', cookie.split(';')[0]).expect(200)
+  })
+
+  it('validates the dev-login body', async () => {
+    await http().post('/api/auth/dev-login').send({}).expect(400)
+    await http().post('/api/auth/dev-login').send({ displayName: '   ' }).expect(400)
+  })
+
+  it('does not exist in production', async () => {
+    const prod = await startTestApp({ config: testConfig({ NODE_ENV: 'production' }) })
+    try {
+      await request(prod.url).post('/api/auth/dev-login').send({ displayName: 'x' }).expect(404)
+    } finally {
+      await prod.close()
+    }
+  })
+
+  it('protects every session and YouTube route', async () => {
+    const id = '11111111-1111-4111-8111-111111111111'
+    await http().get('/api/auth/me').expect(401)
+    await http().post('/api/sessions').send({ mode: 'DEMOCRACY' }).expect(401)
+    await http().get('/api/sessions').expect(401)
+    await http().get(`/api/sessions/${id}`).expect(401)
+    for (const action of ['start', 'pause', 'stop']) await http().post(`/api/sessions/${id}/${action}`).expect(401)
+    await http().delete(`/api/sessions/${id}`).expect(401)
+    await http().post('/api/youtube/connect').expect(401)
+    await http().get('/api/youtube/callback?code=a&state=b').expect(401)
+    await http().get('/api/youtube/broadcasts').expect(401)
+    await http().get('/api/sessions').set(bearer('not-a-token')).expect(401)
+  })
+})
+
+describe('health', () => {
+  it('reports PostgreSQL and Redis without authentication', async () => {
+    const res = await http().get('/api/health').expect(200)
+    expect(res.body).toMatchObject({ status: 'ok', postgres: { ok: true }, redis: { ok: true } })
+  })
+})
+
+describe('POST /api/sessions', () => {
+  it('creates a DRAFT session with defaulted settings, matching the contract', async () => {
+    const { token, userId } = await login()
+    const session = await newSession(token, { mode: 'BATTLE_ROYALE', settings: { votingDurationSeconds: 45 } })
+    expect(session).toMatchObject({ status: 'DRAFT', mode: 'BATTLE_ROYALE' })
+    expect(session.settings).toMatchObject({ votingDurationSeconds: 45, gracePeriodSeconds: 5, tieBreak: 'RANDOM' })
+    const detail = await http().get(`/api/sessions/${session.id}`).set(bearer(token)).expect(200)
+    expect(detail.body.session.streamerUserId).toBe(userId)
+  })
+
+  it.each([
+    ['unknown mode', { mode: 'ANARCHY' }],
+    ['missing mode', {}],
+    ['negative duration', { mode: 'CHAOS', settings: { votingDurationSeconds: -5 } }],
+    ['non-integer duration', { mode: 'CHAOS', settings: { votingDurationSeconds: 1.5 } }],
+    ['bad tie-break', { mode: 'CHAOS', settings: { tieBreak: 'COIN' } }],
+  ])('rejects %s with 400 and field-level issues', async (_name, body) => {
+    const { token } = await login()
+    const res = await http().post('/api/sessions').set(bearer(token)).send(body).expect(400)
+    expect(res.body.message).toBe('Validation failed')
+    expect(res.body.issues.length).toBeGreaterThan(0)
+  })
+
+  it('does not echo submitted values back in validation errors', async () => {
+    const { token } = await login()
+    const res = await http().post('/api/sessions').set(bearer(token)).send({ mode: 'sekrit-value-123' }).expect(400)
+    expect(JSON.stringify(res.body)).not.toContain('sekrit-value-123')
+  })
+})
+
+describe('GET /api/sessions', () => {
+  it('lists only the caller’s sessions, newest first', async () => {
+    const a = await login('A')
+    const b = await login('B')
+    const first = await newSession(a.token)
+    const second = await newSession(a.token, { mode: 'CHAOS' })
+    await newSession(b.token)
+
+    const res = await http().get('/api/sessions').set(bearer(a.token)).expect(200)
+    expect(res.body.sessions.map((s: { id: string }) => s.id)).toEqual([second.id, first.id])
+  })
+
+  it('returns session, game and round for a session', async () => {
+    const { token } = await login()
+    const { id } = await newSession(token)
+    const res = await http().get(`/api/sessions/${id}`).set(bearer(token)).expect(200)
+    const parsed = GetSessionResponseSchema.parse(res.body)
+    expect(parsed.session.id).toBe(id)
+    expect(parsed.game).toBeNull()
+    expect(parsed.round).toBeNull()
+  })
+
+  it('includes the latest game and round when they exist', async () => {
+    const { token } = await login()
+    const { id } = await newSession(token)
+    const prisma = server.app.get(PrismaService)
+    const game = await prisma.game.create({ data: { sessionId: id, platformGameId: 'abc12345' } })
+    await prisma.round.create({ data: { gameId: game.id, ply: 1, mode: 'DEMOCRACY', status: 'OPEN', opensAt: new Date() } })
+    const res = await http().get(`/api/sessions/${id}`).set(bearer(token)).expect(200)
+    const parsed = GetSessionResponseSchema.parse(res.body)
+    expect(parsed.game).toMatchObject({ platformGameId: 'abc12345', botColor: 'black' })
+    expect(parsed.round).toMatchObject({ ply: 1, status: 'OPEN' })
+  })
+
+  it('returns 404 for a nonexistent session and for someone else’s (indistinguishable)', async () => {
+    const a = await login('A')
+    const b = await login('B')
+    const { id } = await newSession(a.token)
+    await http().get(`/api/sessions/${id}`).set(bearer(b.token)).expect(404)
+    await http().get('/api/sessions/22222222-2222-4222-8222-222222222222').set(bearer(a.token)).expect(404)
+    await http().post(`/api/sessions/${id}/start`).set(bearer(b.token)).expect(404)
+    await http().delete(`/api/sessions/${id}`).set(bearer(b.token)).expect(404)
+    // …and the owner's session is untouched.
+    const own = await http().get(`/api/sessions/${id}`).set(bearer(a.token)).expect(200)
+    expect(own.body.session.status).toBe('DRAFT')
+  })
+
+  it('rejects a malformed session id with 400', async () => {
+    const { token } = await login()
+    await http().get('/api/sessions/not-a-uuid').set(bearer(token)).expect(400)
+  })
+})
+
+describe('session controls', () => {
+  it('start moves DRAFT to CONNECTING_YOUTUBE and records the transition', async () => {
+    const { token } = await login()
+    const { id } = await newSession(token)
+    const res = await http().post(`/api/sessions/${id}/start`).set(bearer(token)).expect(200)
+    expect(StartSessionResponseSchema.parse(res.body).session.status).toBe('CONNECTING_YOUTUBE')
+
+    const prisma = server.app.get(PrismaService)
+    const rows = await prisma.sessionTransition.findMany({ where: { sessionId: id } })
+    expect(rows).toMatchObject([{ fromStatus: 'DRAFT', toStatus: 'CONNECTING_YOUTUBE', event: 'START' }])
+  })
+
+  it('pause and stop follow the state machine', async () => {
+    const { token } = await login()
+    const { id } = await newSession(token)
+    await http().post(`/api/sessions/${id}/start`).set(bearer(token)).expect(200)
+
+    const paused = await http().post(`/api/sessions/${id}/pause`).set(bearer(token)).expect(200)
+    expect(PauseSessionResponseSchema.parse(paused.body).session.status).toBe('PAUSED')
+
+    const stopped = await http().post(`/api/sessions/${id}/stop`).set(bearer(token)).expect(200)
+    expect(StopSessionResponseSchema.parse(stopped.body).session.status).toBe('ABORTED')
+    const detail = await http().get(`/api/sessions/${id}`).set(bearer(token)).expect(200)
+    expect(detail.body.session.endedAt).not.toBeNull()
+  })
+
+  it('answers 409 with a reason for transitions the state machine forbids', async () => {
+    const { token } = await login()
+    const { id } = await newSession(token)
+    const pause = await http().post(`/api/sessions/${id}/pause`).set(bearer(token)).expect(409)
+    expect(pause.body.message).toMatch(/DRAFT/)
+    await http().post(`/api/sessions/${id}/start`).set(bearer(token)).expect(200)
+    await http().post(`/api/sessions/${id}/start`).set(bearer(token)).expect(409)
+    await http().post(`/api/sessions/${id}/stop`).set(bearer(token)).expect(200)
+    await http().post(`/api/sessions/${id}/stop`).set(bearer(token)).expect(409) // already terminal
+  })
+})
+
+describe('DELETE /api/sessions/:id', () => {
+  it('deletes a DRAFT session', async () => {
+    const { token } = await login()
+    const { id } = await newSession(token)
+    await http().delete(`/api/sessions/${id}`).set(bearer(token)).expect(204)
+    await http().get(`/api/sessions/${id}`).set(bearer(token)).expect(404)
+  })
+
+  it('deletes a finished session but refuses a running one', async () => {
+    const { token } = await login()
+    const running = await newSession(token)
+    await http().post(`/api/sessions/${running.id}/start`).set(bearer(token)).expect(200)
+    await http().delete(`/api/sessions/${running.id}`).set(bearer(token)).expect(409)
+    await http().post(`/api/sessions/${running.id}/stop`).set(bearer(token)).expect(200)
+    await http().delete(`/api/sessions/${running.id}`).set(bearer(token)).expect(204)
+  })
+})

@@ -380,9 +380,9 @@ Commit: `[Task 8] Lichess Bot API adapter with NDJSON streaming, challenge handl
 Objective: Set up the NestJS application with REST controllers, WebSocket gateway, Redis integration, and authentication guards.
 
 Implementation guidance:
-- NestJS (`@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express`) with `@nestjs/websockets` + `@nestjs/platform-ws`; CORS via `app.enableCors()`, cookies via `cookie-parser`; config via `@nestjs/config` wrapping the existing `@crowdchess/config` loader
+- NestJS (`@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express`) with `@nestjs/websockets` + `@nestjs/platform-ws`; CORS via `app.enableCors()`, cookies via `cookie-parser`; config via the existing `@crowdchess/config` loader exposed as a provider (no `@nestjs/config`)
 - Module layout: `AppModule` composing `SessionsModule`, `YoutubeModule`, `GatewayModule`, `AuthModule`, `PrismaModule`, `RedisModule`, `HealthModule`
-- Decorator metadata: `tsx` and Vitest's default esbuild transform do not emit `emitDecoratorMetadata`, which breaks constructor injection; use `@swc/core` (`unplugin-swc` for Vitest, `nest start --watch` or `tsx` replacement for dev) and enable `experimentalDecorators` + `emitDecoratorMetadata` in `apps/api/tsconfig.json`
+- Decorator metadata: `tsx` and Vitest's default esbuild transform do not emit `emitDecoratorMetadata`, which breaks constructor injection; use `@swc/core` (`unplugin-swc` for Vitest, `@swc-node/register` as the Node loader for `dev`/`start`) and enable `experimentalDecorators` + `emitDecoratorMetadata` in `apps/api/tsconfig.json`
 - REST controllers: YouTube connect/callback/broadcasts, sessions CRUD, start/pause/stop
 - WebSocket gateway: session updates, round events, game state, move confirmed, leaderboard
 - Redis pub/sub for multi-worker broadcasting

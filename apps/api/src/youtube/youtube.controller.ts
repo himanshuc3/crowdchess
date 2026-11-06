@@ -1,0 +1,31 @@
+import { Controller, Get, HttpCode, Post, Query, UseGuards } from '@nestjs/common'
+import { YouTubeCallbackQuerySchema, type YouTubeCallbackQuery } from '@crowdchess/contracts'
+import { AuthGuard } from '../auth/auth.guard.js'
+import { CurrentUserId } from '../auth/current-user.decorator.js'
+import { ZodValidationPipe } from '../common/zod-validation.pipe.js'
+import { YoutubeService } from './youtube.service.js'
+
+@Controller('api/youtube')
+@UseGuards(AuthGuard)
+export class YoutubeController {
+  constructor(private readonly youtube: YoutubeService) {}
+
+  @Post('connect')
+  @HttpCode(200)
+  connect(@CurrentUserId() userId: string) {
+    return this.youtube.connect(userId)
+  }
+
+  @Get('callback')
+  callback(
+    @CurrentUserId() userId: string,
+    @Query(new ZodValidationPipe(YouTubeCallbackQuerySchema)) query: YouTubeCallbackQuery,
+  ) {
+    return this.youtube.completeCallback(userId, query.code, query.state)
+  }
+
+  @Get('broadcasts')
+  broadcasts() {
+    return this.youtube.listBroadcasts()
+  }
+}

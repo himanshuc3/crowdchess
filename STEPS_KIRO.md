@@ -435,3 +435,50 @@ All in `packages/adapters/lichess/src/`:
 - A retried `submitMove` whose first attempt actually succeeded returns 400 "not your turn". Task 10 must treat that error as "check the stream", not as a failed move.
 - Lichess uses the challenge id as the game id on acceptance; the mock does the same.
 - Reconnecting resets the failure count only when an event arrives, so a server that accepts connections and immediately closes them still hits `maxReconnects` instead of looping forever.
+
+---
+
+## Task 9: Backend API (NestJS + WebSocket)
+
+### Steps Taken
+Replaced the placeholder `apps/api/src/server.ts` with a NestJS application (Express platform adapter). New layout under `apps/api/src/`:
+1. **Bootstrap:** `main.ts`, `create-app.ts` (shared by `main.ts` and the tests: cookie-parser, CORS for the dashboard origin, `WsAdapter`, shutdown hooks, `nestjs-pino`), `app.module.ts` (`AppModule.forRoot({ config, eventChannel })`).
+2. **Providers:** `PrismaService` (extends `PrismaClient`, connects and disconnects with the module lifecycle), `RedisService` (command client plus dedicated subscriber connections), validated config under an `APP_CONFIG` token, `SessionStateService` and `GameManager` from game-core as providers.
+3. **Auth:** HS256 JWT (`auth/token.ts`, `node:crypto` only; algorithm pinned, constant-time compare, expiry), `AuthService`, `AuthGuard` (Bearer header, else `cc_session` cookie), `@CurrentUserId()`. `POST /api/auth/dev-login` creates a streamer and returns a token plus an HttpOnly, SameSite=Lax cookie; it is a 404 in production. `GET /api/auth/me`.
+4. **REST:**
+   - Sessions (all guarded, scoped to the owner): `POST /api/sessions`, `GET /api/sessions`, `GET /api/sessions/:id` (session, latest game, latest round), `POST …/start|pause|stop`, `DELETE /api/sessions/:id`. A session that is missing or owned by someone else is the same 404. State-machine violations are 409.
+   - YouTube: `POST /api/youtube/connect` builds the Google consent URL and stores a single-use, 10-minute `state` for the user in Redis. `GET /api/youtube/callback` validates and consumes the state, then answers 501. `GET /api/youtube/broadcasts` answers 501. Token exchange and broadcast listing wait for the YouTube adapter (Task 11).
+   - `GET /api/health` (PostgreSQL and Redis; 503 when degraded).
+5. **Validation:** `ZodValidationPipe` reuses the schemas in `@crowdchess/contracts`; `ParseUUIDPipe` on ids. `DomainExceptionFilter` maps game-core errors to 404/409.
+6. **Realtime:** `EventBus` publishes every event to a Redis channel after validating it against `WSEventSchema`, and every worker (the publisher included) delivers what it receives from Redis. `RealtimeGateway` at `/ws` authenticates on connect (cookie or `?token=`, otherwise close code 4401), then clients send `{"event":"subscribe","data":{"sessionId":"…"}}` for sessions they own. `GameModule` forwards `SessionStateService` transitions (as `session.updated`) and `GameManager` round events onto the bus.
+7. **Round deadlines:** `RedisRoundTimer` (in-process timer plus a Redis key holding the deadline) implements game-core's `RoundTimer`.
+8. **Tooling:** `apps/api/vitest.config.ts` uses `unplugin-swc` for decorator metadata; its own PostgreSQL schema (`api_test`) via `vitest.global-setup.ts`; test files run serially. Scripts: `dev`, `start`, `demo`, `build` (`tsc --noEmit`).
+9. Tests (71 in the API): token (10), auth guard and secret handling (10), REST (22), YouTube (7), WebSocket (10), Redis timer (4), existing infra (8).
+
+### CLI Commands Executed
+- `pnpm add @nestjs/common @nestjs/core @nestjs/platform-express @nestjs/websockets @nestjs/platform-ws reflect-metadata rxjs nestjs-pino pino pino-http cookie-parser ws zod` and `pnpm add -D @nestjs/testing supertest @types/* @swc/core unplugin-swc @swc-node/register pino-pretty` in `apps/api`
+- `pnpm add zod@^3.24.0` (pnpm picked zod 4 first; the repo uses 3)
+- `pnpm tsc --noEmit` (clean after adding `@types/express`)
+- `node --import @swc-node/register/esm-register src/main.ts` (smoke boot)
+- `pnpm exec vitest run` in `apps/api`
+- `JWT_SECRET=$(openssl rand -hex 32) pnpm --filter @crowdchess/api demo`
+- `pnpm turbo run build test`
+
+### What Was Verified
+- Controllers are exercised over real HTTP with `supertest` against a real PostgreSQL schema and Redis, including unauthenticated access to every protected route (401), cross-user access (404), contract-schema checks on responses, 400s with field-level issues, 409s for forbidden transitions.
+- WebSocket: 4401 close without or with a bad token; cookie and query-token auth; subscription ownership; events only for subscribed sessions; unsubscribe; fan-out to several connections; **two app instances sharing a Redis channel: a state change made through worker A reaches a client connected to worker B.**
+- Demo output: health 200 → 401 without a token → sign in → create (201) → retrieve (200) → invalid body (400) → WebSocket subscribed → `start` → the client received `{"type":"session.updated","status":"CONNECTING_YOUTUBE",…}`.
+- Full `turbo build test` passes (API 71 tests).
+
+### Debugging Notes
+- **Real bug found by a test:** the validation pipe echoed the submitted value back, because Zod's enum message contains `received 'sekrit-value-123'`. The test "does not echo submitted values" failed. Fixed with our own message builder (`messageFor`). Relevant later, because chat text is untrusted input.
+- `JWT_SECRET` from `.env.example` (`your_jwt_secret`) was rejected at startup by the new 32-character check. Correct behaviour; the example file now says to use `openssl rand -hex 32`. The demo takes the secret from the environment.
+- The demo failed once on `PORT=0` because the config schema requires 1–65535; fixed by letting the demo listen on port 0 itself.
+
+### Learnings
+- NestJS under SWC works for runtime and tests: `@swc-node/register/esm-register` as the Node loader (resolves the workspace packages' `.ts` sources and `.js` import specifiers) and `unplugin-swc` for Vitest. `tsx` and Vitest's esbuild would silently skip constructor injection.
+- Node prints a `module.register()` deprecation warning from the SWC loader; harmless for now.
+- Deviation from the plan: no `@nestjs/config`. `@crowdchess/config`'s `loadConfig` already validates everything with Zod, so it is exposed as a provider instead.
+- The sign-in (`dev-login`) is a development stand-in. Real authentication and rate limiting belong to Task 24 and the setup flow (Task 17).
+- Tests that touch PostgreSQL use their own schema per package (`api_test`), which stops cross-package interference when Turbo runs packages in parallel.
+- The `.env.example` placeholders for `ENCRYPTION_KEY` are still short; Task 24 will validate them.
