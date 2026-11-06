@@ -57,6 +57,8 @@ export const SessionSettingsSchema = z.object({
   tieBreak: z.enum(['RANDOM', 'DETERMINISTIC']).default('RANDOM'),
   noVoteBehavior: z.enum(['SKIP', 'ABORT']).default('SKIP'),
   maxCandidatesPerRound: z.number().int().positive().default(50),
+  /** How many different moves one viewer may put forward in a single round. */
+  maxMovesPerViewer: z.number().int().positive().default(3),
   /** Lichess username the streamer challenges from; used to match an incoming challenge to this session. */
   streamerLichessUsername: z.string().trim().min(1).max(40).optional(),
 })

@@ -82,6 +82,7 @@ describe('Enums', () => {
       'REJECTED_DUPLICATE',
       'REJECTED_RATE_LIMITED',
       'REJECTED_ROUND_CLOSED',
+      'REJECTED_ROUND_FULL',
     ]
     for (const r of results) {
       expect(SubmissionResultSchema.parse(r)).toBe(r)

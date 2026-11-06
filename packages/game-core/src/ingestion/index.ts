@@ -1,2 +1,5 @@
+export * from './candidates.js'
+export * from './dedup-cache.js'
 export * from './parser.js'
+export * from './pipeline.js'
 export * from './rate-limiter.js'

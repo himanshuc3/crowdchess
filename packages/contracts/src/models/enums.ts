@@ -77,5 +77,6 @@ export const SubmissionResultSchema = z.enum([
   'REJECTED_DUPLICATE', // Already submitted by this viewer
   'REJECTED_RATE_LIMITED', // Viewer exceeded submission rate
   'REJECTED_ROUND_CLOSED', // Round is no longer open
+  'REJECTED_ROUND_FULL', // The round already has the maximum number of distinct candidate moves
 ])
 export type SubmissionResult = z.infer<typeof SubmissionResultSchema>

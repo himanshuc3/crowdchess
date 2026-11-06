@@ -8,6 +8,7 @@ import type {
 import { applyMove, getLegalMoves, parseMove, plyOf, whoseTurn } from '@crowdchess/chess'
 import type { Game, Prisma, PrismaClient, Round } from '@crowdchess/database'
 import type { GameModeStrategy, StrategyCandidate } from '@crowdchess/modes'
+import { aggregateCandidates } from '../ingestion/candidates.js'
 import { InMemoryRoundTimer, type RoundTimer } from './timer.js'
 
 export const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
@@ -265,15 +266,10 @@ export class GameManager {
     }
 
     const legal = new Set(getLegalMoves(game.currentFen))
-    const candidates: StrategyCandidate[] = round.moveCandidates
+    // One entry per distinct move (several viewers may have put forward the same one).
+    const candidates: StrategyCandidate[] = aggregateCandidates(round.moveCandidates)
       .filter((c) => legal.has(c.canonicalUci))
-      .map((c) => ({
-        candidateId: c.id,
-        canonicalUci: c.canonicalUci,
-        san: c.san,
-        submissionCount: c.submissionCount,
-        voteCount: c._count.votes,
-      }))
+      .map(({ candidateId, canonicalUci, san, submissionCount, voteCount }) => ({ candidateId, canonicalUci, san, submissionCount, voteCount }))
 
     const result =
       candidates.length === 0

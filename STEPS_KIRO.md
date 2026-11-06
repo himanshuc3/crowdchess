@@ -629,3 +629,45 @@ In `packages/game-core/src/ingestion/`:
 ### Learnings
 - Moves are resolved against the position at parse time, so SAN is unambiguous. The pipeline (Task 13) must still re-validate against the round's position, since the position can change between parse and storage.
 - The rate limiter and message-id memory are in-process. Task 13 adds the Redis-backed dedup cache; Task 24 moves rate limiting to Redis so it holds across workers.
+
+---
+
+## Task 13: Move Candidate Pipeline
+
+### Steps Taken
+In `packages/game-core/src/ingestion/`:
+1. `pipeline.ts`: `CandidatePipeline`:
+   - `processSubmission(parsedSubmission, roundId)` returns `ACCEPTED` (with the candidate, whether it is a new move, and the round's distinct-move count) or a rejection using the shared `SubmissionResult` vocabulary. In one transaction it checks: the round exists and is `OPEN`; the game is `ACTIVE` and still at the round's ply (stale position); the message was not sent before the round opened; the move is **legal in the game's current position** (re-validated, since the parser may have seen an older one); the message id is not already stored; the same viewer has not already put this move forward; the per-viewer and per-round limits. Then it writes the `ChatEvent` and the `MoveCandidate`.
+   - **Idempotency and limits are exact under concurrency:** submissions for one round are serialised with a PostgreSQL advisory lock (`pg_advisory_xact_lock`), on top of the unique keys (`ChatEvent.platformMessageId`; `MoveCandidate(roundId, viewerId, canonicalUci)`).
+   - `getLegalCandidates(roundId)`: one entry per distinct move, with the viewers who submitted it, in order of first appearance. `getSubmitters(roundId)` (with display names; for Battle Royale) and `getViewerSubmissions(roundId, viewerId)`.
+2. `candidates.ts`: `aggregateCandidates(rows)`. The schema's unique key is per viewer per move, so two viewers suggesting `e5` are two rows; this groups them into one candidate (`submissionCount` = viewers, `voteCount` = votes summed over rows). **`GameManager.selectMove` now uses it too**, so strategies see one entry per move.
+3. `dedup-cache.ts`: `DedupCache` port and `InMemoryDedupCache` (TTL, bounded). The pipeline asks it before touching the database and adds to it only **after** a commit, so it can never claim something was stored that was not; a cache that is down or throws is ignored and the database decides. `apps/api/src/ingestion/redis-dedup-cache.ts` is the Redis implementation (shared across workers, keys expire).
+4. Contracts: new `REJECTED_ROUND_FULL` submission result; new session setting `maxMovesPerViewer` (default 3). `maxCandidatesPerRound` (default 50) was already there.
+5. Tests: 22 pipeline integration tests (real PostgreSQL), 3 Redis cache tests; demo `pnpm --filter @crowdchess/game-core demo:pipeline`.
+
+### CLI Commands Executed
+- `pnpm exec vitest run src/__tests__/pipeline.test.ts` (game-core); `pnpm exec vitest run` in `apps/api`
+- mutation check (below)
+- `pnpm --filter @crowdchess/game-core demo:pipeline`
+- `pnpm turbo run build test`
+
+### What Was Verified
+- Accepting: stored candidate and chat event with the right fields; real parser output; the same move from different viewers counts together.
+- Rejecting, storing nothing: illegal move, closed/skipped/unknown round, game moved on (stale), message older than the round, a move legal for the wrong side.
+- Duplicates: same message id (from the cache, from the database with no cache, and 10 concurrent deliveries of the same message → exactly one accepted); same viewer + same move again (kept as an audit event, candidates unchanged).
+- Limits: per-viewer cap and per-round cap, with other viewers still able to back an existing move; **both hold under concurrency** (40 simultaneous submissions against a cap of 3 give exactly 3 distinct moves; 12 simultaneous submissions by one viewer give exactly 3).
+- Streamer moving during a round: candidates stop counting and new submissions are refused.
+- Cache: only written after a successful store; a failing cache does not break processing; in-memory TTL and bound.
+- `GameManager.selectMove` hands strategies one aggregated entry per move.
+- Mutation check: removing the advisory lock makes both concurrency tests fail.
+- Demo output: legal moves accepted and merged (`e5` by alice and bob), chatter ignored by the parser, an illegal move and a duplicate delivery caught, `REJECTED_ROUND_FULL` for a fourth different move while backing an existing move still works, a late message `REJECTED_STALE`.
+- Full `turbo build test` passes (game-core and API counts updated below).
+
+### Debugging Notes
+- First run: all 15 database-touching tests failed with `Failed to deserialize column of type 'void'`: `pg_advisory_xact_lock` returns `void`, which `$queryRaw` cannot read. Switched to `$executeRaw`.
+
+### Learnings
+- **Design decision:** a candidate row is per viewer per move, as the plan's unique constraint says, and the *aggregation* is where "the candidate move" is formed. Anything that picks or counts moves (Democracy in Task 15, Battle Royale in Task 21) must go through `aggregateCandidates` or `getLegalCandidates`, not read rows directly.
+- A repeat by the same viewer is `REJECTED_DUPLICATE` and does not change `submissionCount`; spamming cannot inflate a move.
+- Because a viewer may put forward up to `maxMovesPerViewer` different moves, "what did this viewer vote for" is ambiguous in Democracy. Task 15 should decide whether a viewer's *latest* submission is their vote (the `Vote` table supports one mutable vote per viewer per round).
+- The advisory lock serialises per round only; different rounds and games proceed in parallel.
