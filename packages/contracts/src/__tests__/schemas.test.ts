@@ -11,7 +11,6 @@ import {
   GameSchema,
   RoundSchema,
   MoveCandidateSchema,
-  VoteSchema,
   ScoreSchema,
   ChatEventSchema,
   CreateSessionRequestSchema,
@@ -93,31 +92,28 @@ describe('Enums', () => {
 describe('SessionSettings', () => {
   it('accepts valid settings with defaults', () => {
     const settings = SessionSettingsSchema.parse({})
-    expect(settings.votingDurationSeconds).toBe(20)
+    expect(settings.roundDurationSeconds).toBe(20)
     expect(settings.gracePeriodSeconds).toBe(5)
-    expect(settings.allowVoteChanges).toBe(true)
     expect(settings.tieBreak).toBe('RANDOM')
-    expect(settings.noVoteBehavior).toBe('SKIP')
+    expect(settings.noProposalBehavior).toBe('SKIP')
     expect(settings.maxCandidatesPerRound).toBe(50)
   })
 
   it('accepts custom settings', () => {
     const settings = SessionSettingsSchema.parse({
-      votingDurationSeconds: 15,
+      roundDurationSeconds: 15,
       gracePeriodSeconds: 3,
-      allowVoteChanges: false,
       tieBreak: 'DETERMINISTIC',
-      noVoteBehavior: 'ABORT',
+      noProposalBehavior: 'ABORT',
       maxCandidatesPerRound: 100,
     })
-    expect(settings.votingDurationSeconds).toBe(15)
-    expect(settings.allowVoteChanges).toBe(false)
+    expect(settings.roundDurationSeconds).toBe(15)
     expect(settings.tieBreak).toBe('DETERMINISTIC')
   })
 
   it('rejects non-positive durations', () => {
-    expect(() => SessionSettingsSchema.parse({ votingDurationSeconds: 0 })).toThrow()
-    expect(() => SessionSettingsSchema.parse({ votingDurationSeconds: -5 })).toThrow()
+    expect(() => SessionSettingsSchema.parse({ roundDurationSeconds: 0 })).toThrow()
+    expect(() => SessionSettingsSchema.parse({ roundDurationSeconds: -5 })).toThrow()
   })
 })
 
@@ -136,7 +132,7 @@ describe('Session', () => {
   it('accepts a valid session', () => {
     const session = SessionSchema.parse(validSession)
     expect(session.mode).toBe('DEMOCRACY')
-    expect(session.settings.votingDurationSeconds).toBe(20)
+    expect(session.settings.roundDurationSeconds).toBe(20)
   })
 
   it('rejects invalid UUID', () => {
@@ -209,20 +205,6 @@ describe('MoveCandidate', () => {
   })
 })
 
-describe('Vote', () => {
-  it('accepts a valid vote', () => {
-    const vote = VoteSchema.parse({
-      id: '550e8400-e29b-41d4-a716-446655440040',
-      roundId: '550e8400-e29b-41d4-a716-446655440041',
-      viewerId: 'UC_viewer123',
-      candidateId: '550e8400-e29b-41d4-a716-446655440042',
-      createdAt: '2026-11-04T12:00:00.000Z',
-      updatedAt: '2026-11-04T12:00:00.000Z',
-    })
-    expect(vote.viewerId).toBe('UC_viewer123')
-  })
-})
-
 describe('Score', () => {
   it('accepts a valid score entry', () => {
     const score = ScoreSchema.parse({
@@ -258,7 +240,7 @@ describe('API Schemas', () => {
     const req = CreateSessionRequestSchema.parse({
       mode: 'DEMOCRACY',
       youtubeBroadcastId: 'broadcast123',
-      settings: { votingDurationSeconds: 15 },
+      settings: { roundDurationSeconds: 15 },
     })
     expect(req.mode).toBe('DEMOCRACY')
   })

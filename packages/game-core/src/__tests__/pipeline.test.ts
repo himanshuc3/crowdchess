@@ -44,7 +44,6 @@ function sub(uci: string, viewerId = 'v1', overrides: Partial<ParsedSubmission> 
   const san = uci // the pipeline stores whatever SAN it is given; tests use the real parser where SAN matters
   return {
     ok: true,
-    kind: 'MOVE',
     messageId: `msg-${++seq}`,
     viewerId,
     viewerDisplayName: `Name-${viewerId}`,
@@ -76,7 +75,7 @@ describe('processSubmission: accepting', () => {
     const { round } = await openRound()
     const parser = new ChatCommandParser()
     const parsed = parser.parse({ messageId: 'yt-1', viewerId: 'UCa', viewerDisplayName: 'Alice', text: '!move Nf6', publishedAt: new Date(Date.now() + 1000) }, { fen: AFTER_E4 })
-    if (!parsed.ok || parsed.kind !== 'MOVE') throw new Error('parse failed')
+    if (!parsed.ok) throw new Error('parse failed')
     expect(await pipeline.processSubmission(parsed, round.id)).toMatchObject({ result: 'ACCEPTED', canonicalUci: 'g8f6', san: 'Nf6' })
   })
 
@@ -170,16 +169,6 @@ describe('processSubmission: duplicates', () => {
 })
 
 describe('limits', () => {
-  it('limits how many different moves one viewer can put forward', async () => {
-    const { round } = await openRound({ maxMovesPerViewer: 2 })
-    expect((await pipeline.processSubmission(sub('e7e5', 'v'), round.id)).result).toBe('ACCEPTED')
-    expect((await pipeline.processSubmission(sub('c7c5', 'v'), round.id)).result).toBe('ACCEPTED')
-    expect(await pipeline.processSubmission(sub('d7d5', 'v'), round.id)).toMatchObject({ result: 'REJECTED_RATE_LIMITED' })
-    // another viewer is unaffected, and can join an existing move
-    expect((await pipeline.processSubmission(sub('d7d5', 'other'), round.id)).result).toBe('ACCEPTED')
-    expect(await pipeline.getViewerSubmissions(round.id, 'v')).toEqual(['e7e5', 'c7c5'])
-  })
-
   it('limits distinct moves per round, but still lets viewers back an existing move', async () => {
     const { round } = await openRound({ maxCandidatesPerRound: 2 })
     expect((await pipeline.processSubmission(sub('e7e5', 'a'), round.id)).result).toBe('ACCEPTED')
@@ -190,7 +179,7 @@ describe('limits', () => {
   })
 
   it('the round limit holds when many viewers submit at once', async () => {
-    const { round } = await openRound({ maxCandidatesPerRound: 3, maxMovesPerViewer: 5 })
+    const { round } = await openRound({ maxCandidatesPerRound: 3 })
     const moves = getLegalMoves(AFTER_E4) // 20+ legal replies
     const submissions = Array.from({ length: 40 }, (_, i) => sub(moves[i % moves.length], `viewer-${i}`))
     const results = await Promise.all(submissions.map((s) => new CandidatePipeline(prisma).processSubmission(s, round.id)))
@@ -200,13 +189,82 @@ describe('limits', () => {
     expect(results.filter((r) => r.result === 'ACCEPTED' && r.newMove)).toHaveLength(3)
     expect(results.filter((r) => r.result === 'REJECTED_ROUND_FULL').length).toBeGreaterThan(0)
   })
+})
 
-  it('the per-viewer limit holds when one viewer submits at once', async () => {
-    const { round } = await openRound({ maxMovesPerViewer: 3 })
+describe('a viewer backs one move at a time', () => {
+  it('a new proposal replaces the viewer’s earlier one, and says what it replaced', async () => {
+    const { round } = await openRound()
+    expect(await pipeline.processSubmission(sub('e7e5', 'alice'), round.id)).toMatchObject({ result: 'ACCEPTED', replaced: null, moveCount: 1 })
+    expect(await pipeline.processSubmission(sub('c7c5', 'alice'), round.id)).toMatchObject({ result: 'ACCEPTED', replaced: 'e7e5', newMove: true, moveCount: 1 })
+
+    const candidates = await pipeline.getLegalCandidates(round.id)
+    expect(candidates.map((c) => [c.canonicalUci, c.submissionCount])).toEqual([['c7c5', 1]])
+    // the earlier proposal is kept for the record, but no longer counts
+    expect(await prisma.moveCandidate.findMany({ where: { roundId: round.id, viewerId: 'alice' }, orderBy: { createdAt: 'asc' } })).toMatchObject([
+      { canonicalUci: 'e7e5', valid: false },
+      { canonicalUci: 'c7c5', valid: true },
+    ])
+  })
+
+  it('support moves with the viewer: the move they left loses one, the one they joined gains one', async () => {
+    const { round } = await openRound()
+    for (const [uci, who] of [['e7e5', 'a'], ['e7e5', 'b'], ['e7e5', 'c'], ['c7c5', 'd']] as const) await pipeline.processSubmission(sub(uci, who), round.id)
+    expect((await pipeline.getLegalCandidates(round.id)).map((c) => [c.canonicalUci, c.submissionCount])).toEqual([['e7e5', 3], ['c7c5', 1]])
+
+    await pipeline.processSubmission(sub('c7c5', 'a'), round.id)
+    await pipeline.processSubmission(sub('c7c5', 'b'), round.id)
+    expect((await pipeline.getLegalCandidates(round.id)).map((c) => [c.canonicalUci, c.submissionCount])).toEqual([['e7e5', 1], ['c7c5', 3]])
+  })
+
+  it('a move nobody backs any more disappears from the list', async () => {
+    const { round } = await openRound()
+    await pipeline.processSubmission(sub('e7e5', 'alice'), round.id)
+    await pipeline.processSubmission(sub('c7c5', 'alice'), round.id)
+    expect((await pipeline.getLegalCandidates(round.id)).map((c) => c.canonicalUci)).toEqual(['c7c5'])
+  })
+
+  it('going back to an earlier move works (and is not a duplicate)', async () => {
+    const { round } = await openRound()
+    await pipeline.processSubmission(sub('e7e5', 'alice'), round.id)
+    await pipeline.processSubmission(sub('c7c5', 'alice'), round.id)
+    expect(await pipeline.processSubmission(sub('e7e5', 'alice'), round.id)).toMatchObject({ result: 'ACCEPTED', replaced: 'c7c5' })
+    expect((await pipeline.getLegalCandidates(round.id)).map((c) => [c.canonicalUci, c.submissionCount])).toEqual([['e7e5', 1]])
+    expect(await prisma.moveCandidate.count({ where: { roundId: round.id, viewerId: 'alice' } })).toBe(2) // reused, not duplicated
+    expect(await prisma.moveCandidate.count({ where: { roundId: round.id, viewerId: 'alice', valid: true } })).toBe(1)
+  })
+
+  it('switching can free a place in a full round', async () => {
+    const { round } = await openRound({ maxCandidatesPerRound: 2 })
+    await pipeline.processSubmission(sub('e7e5', 'a'), round.id)
+    await pipeline.processSubmission(sub('c7c5', 'b'), round.id)
+    expect(await pipeline.processSubmission(sub('d7d5', 'c'), round.id)).toMatchObject({ result: 'REJECTED_ROUND_FULL' })
+    // a is the only one backing e5; moving to c5 removes e5 from the list, so there is room again
+    expect(await pipeline.processSubmission(sub('c7c5', 'a'), round.id)).toMatchObject({ result: 'ACCEPTED', moveCount: 1 })
+    expect(await pipeline.processSubmission(sub('d7d5', 'c'), round.id)).toMatchObject({ result: 'ACCEPTED', newMove: true, moveCount: 2 })
+  })
+
+  it('replacing a proposal with a new move in a full round is allowed when it frees its own place', async () => {
+    const { round } = await openRound({ maxCandidatesPerRound: 1 })
+    await pipeline.processSubmission(sub('e7e5', 'alice'), round.id)
+    expect(await pipeline.processSubmission(sub('c7c5', 'alice'), round.id)).toMatchObject({ result: 'ACCEPTED', moveCount: 1 })
+    expect(await pipeline.processSubmission(sub('d7d5', 'bob'), round.id)).toMatchObject({ result: 'REJECTED_ROUND_FULL' })
+  })
+
+  it('a viewer submitting many different moves at once ends up backing exactly one', async () => {
+    const { round } = await openRound()
     const moves = getLegalMoves(AFTER_E4).slice(0, 12)
-    const results = await Promise.all(moves.map((m) => new CandidatePipeline(prisma).processSubmission(sub(m, 'spammer'), round.id)))
-    expect(results.filter((r) => r.result === 'ACCEPTED')).toHaveLength(3)
-    expect(await prisma.moveCandidate.count({ where: { roundId: round.id, viewerId: 'spammer' } })).toBe(3)
+    const results = await Promise.all(moves.map((m) => new CandidatePipeline(prisma).processSubmission(sub(m, 'flip-flopper'), round.id)))
+    expect(results.every((r) => r.result === 'ACCEPTED')).toBe(true)
+    expect(await prisma.moveCandidate.count({ where: { roundId: round.id, viewerId: 'flip-flopper', valid: true } })).toBe(1)
+    const total = (await pipeline.getLegalCandidates(round.id)).reduce((n, c) => n + c.submissionCount, 0)
+    expect(total).toBe(1)
+  })
+
+  it('the same move from many viewers is how the audience agrees', async () => {
+    const { round } = await openRound()
+    const results = await Promise.all(Array.from({ length: 10 }, (_, i) => new CandidatePipeline(prisma).processSubmission(sub('e7e5', `viewer-${i}`), round.id)))
+    expect(results.filter((r) => r.result === 'ACCEPTED' && r.newMove)).toHaveLength(1)
+    expect((await pipeline.getLegalCandidates(round.id)).map((c) => [c.canonicalUci, c.submissionCount])).toEqual([['e7e5', 10]])
   })
 })
 
@@ -221,14 +279,15 @@ describe('streamer moves during a round', () => {
 })
 
 describe('reading candidates', () => {
-  it('getSubmitters lists who put each move forward, with display names', async () => {
+  it('getSubmitters lists who is backing each move now, with display names', async () => {
     const { round } = await openRound()
     await pipeline.processSubmission(sub('e7e5', 'a'), round.id)
     await pipeline.processSubmission(sub('e7e5', 'b'), round.id)
-    await pipeline.processSubmission(sub('c7c5', 'a'), round.id)
+    await pipeline.processSubmission(sub('c7c5', 'c'), round.id)
+    await pipeline.processSubmission(sub('c7c5', 'a'), round.id) // a switches from e5 to c5
     expect(await pipeline.getSubmitters(round.id)).toEqual([
-      { canonicalUci: 'e7e5', san: 'e7e5', submitters: [{ viewerId: 'a', displayName: 'Name-a' }, { viewerId: 'b', displayName: 'Name-b' }] },
-      { canonicalUci: 'c7c5', san: 'c7c5', submitters: [{ viewerId: 'a', displayName: 'Name-a' }] },
+      { canonicalUci: 'e7e5', san: 'e7e5', submitters: [{ viewerId: 'b', displayName: 'Name-b' }] },
+      { canonicalUci: 'c7c5', san: 'c7c5', submitters: [{ viewerId: 'c', displayName: 'Name-c' }, { viewerId: 'a', displayName: 'Name-a' }] },
     ])
   })
 
@@ -250,7 +309,7 @@ describe('the cache', () => {
     expect(added).toEqual([])
     const ok = sub('e7e5', 'alice')
     await p.processSubmission(ok, round.id)
-    expect(added).toEqual([`msg:${ok.messageId}`, `cand:${round.id}:alice:e7e5`])
+    expect(added).toEqual([`msg:${ok.messageId}`])
   })
 
   it('a cache that fails does not stop submissions from being processed', async () => {

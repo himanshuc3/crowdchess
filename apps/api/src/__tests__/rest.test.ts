@@ -83,9 +83,9 @@ describe('health', () => {
 describe('POST /api/sessions', () => {
   it('creates a DRAFT session with defaulted settings, matching the contract', async () => {
     const { token, userId } = await login()
-    const session = await newSession(token, { mode: 'BATTLE_ROYALE', settings: { votingDurationSeconds: 45 } })
+    const session = await newSession(token, { mode: 'BATTLE_ROYALE', settings: { roundDurationSeconds: 45 } })
     expect(session).toMatchObject({ status: 'DRAFT', mode: 'BATTLE_ROYALE' })
-    expect(session.settings).toMatchObject({ votingDurationSeconds: 45, gracePeriodSeconds: 5, tieBreak: 'RANDOM' })
+    expect(session.settings).toMatchObject({ roundDurationSeconds: 45, gracePeriodSeconds: 5, tieBreak: 'RANDOM' })
     const detail = await http().get(`/api/sessions/${session.id}`).set(bearer(token)).expect(200)
     expect(detail.body.session.streamerUserId).toBe(userId)
   })
@@ -93,8 +93,8 @@ describe('POST /api/sessions', () => {
   it.each([
     ['unknown mode', { mode: 'ANARCHY' }],
     ['missing mode', {}],
-    ['negative duration', { mode: 'CHAOS', settings: { votingDurationSeconds: -5 } }],
-    ['non-integer duration', { mode: 'CHAOS', settings: { votingDurationSeconds: 1.5 } }],
+    ['negative duration', { mode: 'CHAOS', settings: { roundDurationSeconds: -5 } }],
+    ['non-integer duration', { mode: 'CHAOS', settings: { roundDurationSeconds: 1.5 } }],
     ['bad tie-break', { mode: 'CHAOS', settings: { tieBreak: 'COIN' } }],
   ])('rejects %s with 400 and field-level issues', async (_name, body) => {
     const { token } = await login()

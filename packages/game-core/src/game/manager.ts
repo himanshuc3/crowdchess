@@ -244,11 +244,7 @@ export class GameManager {
       where: { id: roundId },
       include: {
         game: true,
-        moveCandidates: {
-          where: { valid: true },
-          orderBy: { createdAt: 'asc' },
-          include: { _count: { select: { votes: true } } },
-        },
+        moveCandidates: { where: { valid: true }, orderBy: { createdAt: 'asc' } },
       },
     })
     if (!round) throw new RoundNotFoundError(roundId)
@@ -279,7 +275,7 @@ export class GameManager {
     // One entry per distinct move (several viewers may have put forward the same one).
     const candidates: StrategyCandidate[] = aggregateCandidates(round.moveCandidates)
       .filter((c) => legal.has(c.canonicalUci))
-      .map(({ candidateId, canonicalUci, san, submissionCount, voteCount }) => ({ candidateId, canonicalUci, san, submissionCount, voteCount }))
+      .map(({ candidateId, canonicalUci, san, submissionCount }) => ({ candidateId, canonicalUci, san, submissionCount }))
 
     const result =
       candidates.length === 0
@@ -400,7 +396,7 @@ export class GameManager {
 
   /**
    * Gives up on an active round (OPEN, CLOSED or SUBMITTING): marks it SKIPPED, invalidates its
-   * candidates and votes, and stops its timer. No-op if the round is already finished.
+   * candidates, and stops its timer. No-op if the round is already finished.
    */
   async skipRound(roundId: string, reason: string): Promise<Round> {
     const round = await this.getRound(roundId)
@@ -480,11 +476,8 @@ export class GameManager {
     })
     await this.timer.cancel(roundId)
     if (updated.count === 1 && to === 'SKIPPED') {
-      // Candidates stay for the audit trail but can never be selected; votes are meaningless now.
-      await this.prisma.$transaction([
-        this.prisma.vote.deleteMany({ where: { roundId } }),
-        this.prisma.moveCandidate.updateMany({ where: { roundId }, data: { valid: false } }),
-      ])
+      // Candidates stay for the audit trail but can never be selected.
+      await this.prisma.moveCandidate.updateMany({ where: { roundId }, data: { valid: false } })
     }
     const round = await this.getRound(roundId)
     if (updated.count === 1) await this.emitClosed(round)

@@ -128,7 +128,6 @@ model Round {
   game            Game            @relation(fields: [gameId], references: [id], onDelete: Cascade)
   chatEvents      ChatEvent[]
   moveCandidates  MoveCandidate[]
-  votes           Vote[]
   moveCommand     MoveCommand?
 
   // Only one active round per game at a time (status guard enforced in app logic)
@@ -164,7 +163,7 @@ model ChatEvent {
   viewerPlatformId  String
   viewerDisplayName String   @default("")
   rawText           String
-  parsedType        String   // MOVE_SUBMISSION | VOTE | OTHER
+  parsedType        String   // MOVE_SUBMISSION | OTHER
   receivedAt        DateTime @default(now())
 
   round Round? @relation(fields: [roundId], references: [id], onDelete: SetNull)
@@ -174,7 +173,10 @@ model ChatEvent {
   @@index([roundId])
 }
 
-// ─── MoveCandidate: Unique legal candidate moves per round ───
+// ─── MoveCandidate: One viewer's proposal of one legal move in a round ───
+// A move proposed by several viewers has several rows; each viewer backs one move at a time
+// (a new proposal retires their earlier row, valid = false). The support for a move is the
+// number of viewers whose valid row names it.
 
 model MoveCandidate {
   id              String   @id @default(uuid())
@@ -187,29 +189,10 @@ model MoveCandidate {
   createdAt       DateTime @default(now())
 
   round Round @relation(fields: [roundId], references: [id], onDelete: Cascade)
-  votes  Vote[]
 
   // Per-viewer candidate deduplication: one entry per (round, viewer, move)
   @@unique([roundId, viewerId, canonicalUci])
   @@index([roundId])
-}
-
-// ─── Vote: One mutable vote per viewer per round ───
-
-model Vote {
-  id          String   @id @default(uuid())
-  roundId     String
-  viewerId    String
-  candidateId String
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-
-  round     Round          @relation(fields: [roundId], references: [id], onDelete: Cascade)
-  candidate MoveCandidate  @relation(fields: [candidateId], references: [id], onDelete: Cascade)
-
-  // One vote per viewer per round (vote changes overwrite via upsert)
-  @@unique([roundId, viewerId])
-  @@index([candidateId])
 }
 
 // ─── Score: Battle Royale leaderboard totals ───

@@ -432,7 +432,7 @@ export class GameLoop {
   /**
    * Takes the bot's next step. Safe to repeat from any point.
    *
-   * With the YouTube chat attached the round stays open for the voting window and this returns,
+   * With the YouTube chat attached the round stays open for the round duration and this returns,
    * to be called again at the deadline. Without it (or once the deadline has passed) the round is
    * closed, the move is selected, recorded in the outbox and sent. If nobody put a move forward,
    * the hardcoded bot move is added so the game still goes on.
@@ -446,7 +446,7 @@ export class GameLoop {
     let round: Round | null = await manager.getActiveRound(game.id)
     if (!round) {
       try {
-        const durationMs = live ? settings.votingDurationSeconds * 1000 : 1_000
+        const durationMs = live ? settings.roundDurationSeconds * 1000 : 1_000
         round = (await manager.openRound(game.id, { durationMs, graceMs })).round
       } catch (err) {
         if (err instanceof RoundConflictError) {
@@ -495,7 +495,7 @@ export class GameLoop {
 
   /**
    * Makes sure the closed round has something to select. If the audience put nothing forward (even
-   * after the grace period), the session's `noVoteBehavior` decides: SKIP lets CrowdChess play its
+   * after the grace period), the session's `noProposalBehavior` decides: SKIP lets CrowdChess play its
    * own move (chess has no pass, and it must be a legal one), ABORT ends the session.
    * Returns false if the session was ended instead.
    */
@@ -503,9 +503,9 @@ export class GameLoop {
     const { prisma } = this.deps
     if ((await prisma.moveCandidate.count({ where: { roundId: round.id, valid: true } })) > 0) return true
 
-    if (live && settings.noVoteBehavior === 'ABORT') {
+    if (live && settings.noProposalBehavior === 'ABORT') {
       this.deps.logger.log(`Round ${round.id}: the audience put no move forward; aborting the session as configured`)
-      await this.apply(run.sessionId, { type: 'ABORT' }, 'no audience moves after the grace period (noVoteBehavior is ABORT)')
+      await this.apply(run.sessionId, { type: 'ABORT' }, 'no audience moves after the grace period (noProposalBehavior is ABORT)')
       return false
     }
     const uci = chooseHardcodedMove(fen)
@@ -519,7 +519,7 @@ export class GameLoop {
     return true
   }
 
-  /** Arranges for the round to be finished when its voting window ends. */
+  /** Arranges for the round to be finished when its time is up. */
   private scheduleDeadline(run: GameRun, round: Round): void {
     if (run.deadlineFor === round.id) return
     run.deadlineFor = round.id

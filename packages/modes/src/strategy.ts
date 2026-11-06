@@ -1,14 +1,15 @@
 import type { GameMode } from '@crowdchess/contracts'
 
-/** A legal candidate move for the current round, with its tallies. */
+/** A legal candidate move for the current round: one entry per distinct move. */
 export interface StrategyCandidate {
   candidateId: string
   canonicalUci: string
   san: string
-  /** Number of distinct viewers who submitted this move. */
+  /**
+   * How many viewers are currently proposing this move. A viewer backs one move at a time, so
+   * this is the move's support: several viewers proposing the same move is how an audience agrees.
+   */
   submissionCount: number
-  /** Number of viewers whose current vote is for this move. */
-  voteCount: number
 }
 
 /** Everything a strategy may look at when choosing a move. */

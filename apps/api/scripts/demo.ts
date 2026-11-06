@@ -33,7 +33,7 @@ await call('GET', '/api/sessions')
 const { token, user } = await call('POST', '/api/auth/dev-login', undefined, { displayName: `demo-${Date.now()}` })
 console.log(`\nSigned in as ${user.displayName}`)
 
-const { session } = await call('POST', '/api/sessions', token, { mode: 'DEMOCRACY', settings: { votingDurationSeconds: 25 } })
+const { session } = await call('POST', '/api/sessions', token, { mode: 'DEMOCRACY', settings: { roundDurationSeconds: 25 } })
 console.log('  created:', JSON.stringify({ id: session.id, status: session.status, mode: session.mode }))
 const fetched = await call('GET', `/api/sessions/${session.id}`, token)
 console.log('  retrieved:', JSON.stringify({ status: fetched.session.status, game: fetched.game, round: fetched.round }))

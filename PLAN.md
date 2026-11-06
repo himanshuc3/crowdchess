@@ -17,7 +17,7 @@ Two tracking documents are maintained throughout execution:
 
 ## Problem Statement
 
-CrowdChess turns a livestream audience into an active chess opponent. A YouTube streamer plays chess (White) on Lichess against a CrowdChess bot account (Black), while viewers submit moves via YouTube Live Chat. The backend parses chat messages, validates moves against the current game state, applies one of three selection modes (Democracy, Battle Royale, Chaos), and submits the selected move through the Lichess Bot API. A companion React dashboard mirrors the live board state, shows voting/candidates, and provides session controls.
+CrowdChess turns a livestream audience into an active chess opponent. A YouTube streamer plays chess (White) on Lichess against a CrowdChess bot account (Black), while viewers submit moves via YouTube Live Chat. The backend parses chat messages, validates moves against the current game state, applies one of three selection modes (Democracy, Battle Royale, Chaos), and submits the selected move through the Lichess Bot API. A companion React dashboard mirrors the live board state, shows candidates and their support, and provides session controls.
 
 ## Requirements
 
@@ -34,7 +34,7 @@ From the design document + confirmed technology choices:
 - **Board UI:** react-chessboard (synchronized board display, not game authority)
 - **Testing:** Vitest (unit/integration), Playwright (E2E), fast-check (property-based)
 - **Deployment:** Docker + docker-compose
-- **Three game modes:** Democracy (vote), Battle Royale (competitive scoring), Chaos (random)
+- **Three game modes:** Democracy (the move most viewers propose wins), Battle Royale (competitive scoring), Chaos (random)
 - **Session state machine:** DRAFT → CONNECTING_YOUTUBE → WAITING_FOR_LICHESS_CHALLENGE → GAME_READY → STREAMER_TURN → AUDIENCE_TURN → MOVE_SUBMITTING → STREAMER_TURN, with terminal states PAUSED/COMPLETED/ABORTED/FAILED
 - **Key invariants:** Lichess is authoritative; one round produces at most one bot move; chat is untrusted input; external credentials never reach the browser
 
@@ -47,7 +47,7 @@ From the design document + confirmed technology choices:
 
 ## Proposed Solution
 
-The system uses a monorepo with shared TypeScript packages, enabling type reuse across backend and frontend. The backend is a NestJS application organized into modules, with REST controllers and a WebSocket gateway. It orchestrates the session lifecycle, ingests YouTube chat, validates moves with chess.js, applies mode strategies, and submits moves to Lichess via the Bot API. The frontend is a React + Ant Design dashboard that provides streamer setup, live board display, voting/candidate views, and session controls, receiving real-time updates via WebSocket.
+The system uses a monorepo with shared TypeScript packages, enabling type reuse across backend and frontend. The backend is a NestJS application organized into modules, with REST controllers and a WebSocket gateway. It orchestrates the session lifecycle, ingests YouTube chat, validates moves with chess.js, applies mode strategies, and submits moves to Lichess via the Bot API. The frontend is a React + Ant Design dashboard that provides streamer setup, live board display, candidate views, and session controls, receiving real-time updates via WebSocket.
 
 ### Architecture Diagram
 
@@ -56,7 +56,7 @@ graph TB
     subgraph "Frontend (apps/web)"
         Dashboard[Streamer Dashboard<br/>React + Ant Design v5]
         Board[Board View<br/>react-chessboard]
-        Voting[Voting/Candidates UI]
+        Candidates[Candidates + Support UI]
         Setup[Setup Flow<br/>YouTube OAuth + Mode Config]
     end
     subgraph "Backend (apps/api)"
@@ -84,7 +84,7 @@ graph TB
     Dashboard -->|REST| API
     Dashboard -->|WebSocket| WS
     Dashboard --> Board
-    Dashboard --> Voting
+    Dashboard --> Candidates
     Dashboard --> Setup
     Setup -->|OAuth callback| API
     API --> GM
@@ -205,7 +205,7 @@ Commit: `[Task 1] Monorepo scaffolding with Turborepo, pnpm workspaces, and trac
 Objective: Define all shared TypeScript types and Zod validation schemas for REST API requests/responses, WebSocket events, and domain models.
 
 Implementation guidance:
-- In `packages/contracts/src/models/`, define types for `Session`, `Game`, `Round`, `MoveCandidate`, `Vote`, `Score`, `ChatEvent`, `GameEvent`
+- In `packages/contracts/src/models/`, define types for `Session`, `Game`, `Round`, `MoveCandidate`, `Score`, `ChatEvent`, `GameEvent`
 - In `packages/contracts/src/api/`, define request/response types and Zod schemas for all REST endpoints
 - In `packages/contracts/src/events/`, define discriminated union types for WebSocket events: `session.updated`, `round.opened`, `round.updated`, `round.closed`, `game.state`, `move.confirmed`, `leaderboard.updated`
 - Define `SessionStatus`, `RoundStatus`, `GameMode` enums matching the state machine
@@ -228,8 +228,8 @@ Commit: `[Task 2] Shared contracts package with Zod schemas and WebSocket event 
 Objective: Create the Prisma schema matching the data model in the design document, set up migrations, and export a generated Prisma client.
 
 Implementation guidance:
-- In `packages/database/prisma/schema.prisma`, define models: `User`, `YoutubeConnection`, `LichessBotConnection`, `Session`, `Game`, `Round`, `ChatEvent`, `MoveCandidate`, `Vote`, `Score`, `GameEvent`
-- Add unique constraints: `(round_id, viewer_id)` for votes, `(round_id, viewer_id, canonical_uci)` for candidate dedup, platform message ID for chat dedup
+- In `packages/database/prisma/schema.prisma`, define models: `User`, `YoutubeConnection`, `LichessBotConnection`, `Session`, `Game`, `Round`, `ChatEvent`, `MoveCandidate`, `Score`, `GameEvent`
+- Add unique constraints: `(round_id, viewer_id, canonical_uci)` for candidate dedup, platform message ID for chat dedup
 - Configure Prisma to generate the client into `packages/database/src/generated/`
 - Export the Prisma client instance and types from `packages/database/src/client.ts`
 - Create an initial migration
@@ -528,23 +528,22 @@ Commit: `[Task 14] YouTube ingestion integration with command parser, candidate 
 
 #### Task 15: Democracy Mode Strategy
 
-Objective: Implement the Democracy mode strategy with candidate voting, vote tallying, tie-breaking, and no-vote behavior.
+Objective: Implement the Democracy mode strategy. There is no separate voting: a viewer proposes a move, and other viewers proposing the same move add to its support. The move proposed by the most viewers wins. Includes tie-breaking and no-proposal behavior.
 
 Implementation guidance:
-- `openRound`: 20-second duration, voting enabled, one vote per viewer
-- `handleVote`: one vote per viewer per round, allows vote changes (overwrite)
-- `closeRound`: tallies votes, selects highest-voted legal candidate
-- Tie-break: random among tied top candidates (configurable)
-- No-vote: extend once by grace period (default 5s), then skip/abort
-- Re-validate selected move against current FEN
+- A round lasts `roundDurationSeconds` (default 20); each viewer backs one move at a time, and a new proposal replaces their earlier one
+- Support for a move = number of viewers currently proposing it (`submissionCount`)
+- Selection: highest support wins; tie-break random among tied leaders (default) or the move proposed first (configurable)
+- No proposals: extend once by the grace period (default 5s), then `noProposalBehavior`: SKIP (CrowdChess plays its own legal move; chess has no pass) or ABORT (end the session)
+- Re-validate the selected move against the current FEN
 
 Test requirements:
-- Unit tests for vote tallying, vote changes, tie-breaking, no-candidate behavior
+- Unit tests for tallying, switching, tie-breaking, no-candidate behavior
 - Integration test with PostgreSQL
 
-Demo: Create a round, add candidates, submit votes (including changes), close round, verify winner. Test tie and no-candidate scenarios.
+Demo: Create a round, add proposals (including viewers switching), close the round, verify the winner. Test tie and no-candidate scenarios.
 
-Commit: `[Task 15] Democracy mode strategy with voting, tie-breaking, and no-vote handling`
+Commit: `[Task 15] Democracy mode strategy with proposal support, tie-breaking, and no-proposal handling`
 
 ---
 
@@ -596,12 +595,12 @@ Commit: `[Task 17] Streamer setup flow with YouTube connect, broadcast selection
 
 #### Task 18: Live Dashboard
 
-Objective: Build the live dashboard with synchronized board view, candidate moves, voting interface, and session controls using Ant Design + react-chessboard.
+Objective: Build the live dashboard with synchronized board view, candidate moves with their support, a how-to-play hint for viewers, and session controls using Ant Design + react-chessboard.
 
 Implementation guidance:
 - `ChessBoardView.tsx`: react-chessboard synced from WebSocket game.state events, read-only
-- `CandidateList.tsx`: antd Table/List with Progress bars for vote proportions
-- `VotingPanel.tsx`: antd Radio.Group/Select for candidate, Button to submit
+- `CandidateList.tsx`: antd Table/List with Progress bars for each move's share of support (numbered in the order first proposed)
+- `HowToPlay.tsx`: shows viewers the chat syntax (`e4`, `Nf3`, `e2e4`, `!move e4`) and that proposing the same move as others adds support; viewers act in YouTube chat, not on the dashboard
 - `SessionControls.tsx`: Pause/Resume/Stop with Popconfirm modals, status Badge/Tag
 - `MoveHistory.tsx`: antd Timeline/Table for PGN-style moves
 - `RoundTimer.tsx`: antd Statistic/Countdown for round timer
@@ -611,9 +610,9 @@ Test requirements:
 - Component tests for each dashboard component
 - Verify WebSocket event updates
 
-Demo: Render dashboard with mock session: board, candidates with votes, voting panel, timer, controls. Feed mock WebSocket events, verify real-time updates.
+Demo: Render dashboard with mock session: board, candidates with support, how-to-play hint, timer, controls. Feed mock WebSocket events, verify real-time updates.
 
-Commit: `[Task 18] Live dashboard with board view, candidate list, voting panel, and session controls`
+Commit: `[Task 18] Live dashboard with board view, candidate list, how-to-play hint, and session controls`
 
 ---
 
@@ -643,10 +642,10 @@ Commit: `[Task 19] WebSocket real-time integration with dashboard state manageme
 Objective: Complete the wiring for a full Democracy mode game from setup to finish, verifying acceptance criteria AC-01 through AC-05, AC-08, AC-09.
 
 Implementation guidance:
-- Wire full flow: YouTube connect → broadcast → mode config → session start → Lichess challenge → streamer plays → audience round → chat ingested → candidates validated → votes tallied → move submitted → confirmed → dashboard updates → next turn
+- Wire full flow: YouTube connect → broadcast → mode config → session start → Lichess challenge → streamer plays → audience round → chat ingested → candidates validated → support tallied → move submitted → confirmed → dashboard updates → next turn
 - Verify session orchestrator transitions through all states
 - Verify game manager opens/closes rounds at correct times
-- Verify Democracy selects highest-voted legal candidate
+- Verify Democracy selects the legal candidate most viewers proposed
 - Verify dashboard reflects confirmed Lichess state
 - Implement session pause/stop with cleanup
 
@@ -655,7 +654,7 @@ Test requirements:
 - E2E test for pause/stop (verify streams cleaned up)
 - Verify AC-01 through AC-05, AC-08, AC-09
 
-Demo: Run full Democracy demo from Appendix B steps 1-7. Streamer connects, plays, audience votes, bot moves, dashboard updates. Pause and stop verified.
+Demo: Run full Democracy demo from Appendix B steps 1-7. Streamer connects, plays, audience proposes moves, bot moves, dashboard updates. Pause and stop verified.
 
 Commit: `[Task 20] End-to-end Democracy demo with full game flow and acceptance criteria verification`
 
@@ -670,7 +669,7 @@ Commit: `[Task 20] End-to-end Democracy demo with full game flow and acceptance 
 Objective: Implement Battle Royale mode with competitive scoring, persistent leaderboard, and dashboard leaderboard UI. Verify AC-06.
 
 Implementation guidance:
-- `battle-royale.ts`: submission-based, 20s duration, no voting UI
+- `battle-royale.ts`: submission-based, 20s duration
 - `onMoveConfirmed`: +10 points to winning submitters, update Score table, emit leaderboard.updated
 - Prevent farming: one scored submission per viewer per round
 - `Leaderboard.tsx`: antd Table with rank, viewer name, points
@@ -692,7 +691,7 @@ Commit: `[Task 21] Battle Royale mode with scoring, leaderboard, and dashboard i
 Objective: Implement Chaos mode with random candidate selection and optional weighted-random selection. Verify AC-07.
 
 Implementation guidance:
-- `chaos.ts`: 10-15s duration, no voting UI, submission-based
+- `chaos.ts`: 10-15s duration, submission-based
 - Default: uniform random over unique legal candidates
 - Optional weighted: weight by distinct viewer submissions, capped
 - A viewer's repeated identical message = one entry only
@@ -794,7 +793,7 @@ Commit: `[Task 25] Docker deployment, full-stack docker-compose, and final demo 
 | AC-02 | Session can create/accept a Lichess challenge against the CrowdChess bot | Task 20 |
 | AC-03 | Viewer can submit a legal SAN or UCI move in chat and see acceptance feedback | Task 20 |
 | AC-04 | Illegal, malformed, stale and duplicate submissions are safely rejected/deduplicated | Task 20 |
-| AC-05 | Democracy selects the highest-voted legal candidate and executes it once | Task 20 |
+| AC-05 | Democracy selects the legal candidate most viewers proposed and executes it once | Task 20 |
 | AC-06 | Battle Royale awards points to viewers who submitted the winning move and updates the leaderboard | Task 21 |
 | AC-07 | Chaos selects a legal candidate using the configured random strategy and executes it once | Task 22 |
 | AC-08 | The dashboard reflects confirmed Lichess game state and move history | Task 20 |

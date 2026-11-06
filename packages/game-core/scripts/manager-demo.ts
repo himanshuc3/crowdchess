@@ -6,11 +6,11 @@ import { applyMove } from '@crowdchess/chess'
 import type { GameModeStrategy } from '@crowdchess/modes'
 import { GameManager, RoundConflictError, START_FEN } from '../src/index.js'
 
-const mostVoted: GameModeStrategy = {
+const mostSupported: GameModeStrategy = {
   mode: 'DEMOCRACY',
   select({ candidates }) {
-    const best = [...candidates].sort((a, b) => b.voteCount - a.voteCount)[0]
-    return { selected: true, candidateId: best.candidateId, canonicalUci: best.canonicalUci, reason: 'most votes' }
+    const best = [...candidates].sort((a, b) => b.submissionCount - a.submissionCount)[0]
+    return { selected: true, candidateId: best.candidateId, canonicalUci: best.canonicalUci, reason: 'most support' }
   },
 }
 
@@ -31,12 +31,10 @@ try {
   const second = await manager.openRound(game.id)
   console.log(`  first.created=${first.created} second.created=${second.created} sameRound=${first.round.id === second.round.id}\n`)
 
-  const add = async (uci: string, san: string, votes: number) => {
-    const c = await prisma.moveCandidate.create({
-      data: { roundId: first.round.id, viewerId: `viewer-${uci}`, canonicalUci: uci, san },
-    })
-    for (let i = 0; i < votes; i++) {
-      await prisma.vote.create({ data: { roundId: first.round.id, viewerId: `${uci}-${i}`, candidateId: c.id } })
+  // `viewers` different viewers each propose the move
+  const add = async (uci: string, san: string, viewers: number) => {
+    for (let i = 0; i < viewers; i++) {
+      await prisma.moveCandidate.create({ data: { roundId: first.round.id, viewerId: `${uci}-${i}`, canonicalUci: uci, san } })
     }
   }
   await add('e7e5', 'e5', 2)
@@ -44,8 +42,8 @@ try {
 
   console.log('2. closeRound, then selectMove')
   await manager.closeRound(first.round.id)
-  console.log('  selectMove ->', JSON.stringify(await manager.selectMove(first.round.id, mostVoted)))
-  console.log('  selectMove again ->', (await manager.selectMove(first.round.id, mostVoted)).outcome, '\n')
+  console.log('  selectMove ->', JSON.stringify(await manager.selectMove(first.round.id, mostSupported)))
+  console.log('  selectMove again ->', (await manager.selectMove(first.round.id, mostSupported)).outcome, '\n')
 
   console.log('3. Lichess reports c7c5: the round is confirmed')
   console.log('  ', JSON.stringify(await manager.syncPosition(game.id, applyMove(afterE4, 'c7c5'))), '\n')
@@ -57,11 +55,10 @@ try {
   const cand = await prisma.moveCandidate.create({
     data: { roundId: open.round.id, viewerId: 'v1', canonicalUci: 'd7d6', san: 'd6' },
   })
-  await prisma.vote.create({ data: { roundId: open.round.id, viewerId: 'v1', candidateId: cand.id } })
   const afterBotAndStreamer = applyMove(applyMove(afterC5, 'b8c6'), 'd2d4')
   console.log('  syncPosition ->', JSON.stringify(await manager.syncPosition(game.id, afterBotAndStreamer)))
   const stale = await prisma.moveCandidate.findUniqueOrThrow({ where: { id: cand.id } })
-  console.log(`  round status=${(await manager.getRound(open.round.id)).status}, candidate.valid=${stale.valid}, votes=${await prisma.vote.count({ where: { roundId: open.round.id } })}\n`)
+  console.log(`  round status=${(await manager.getRound(open.round.id)).status}, candidate.valid=${stale.valid}\n`)
 
   console.log('5. Reopening a finished ply is refused')
   await manager.syncPosition(game.id, afterC5)

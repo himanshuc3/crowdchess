@@ -80,7 +80,7 @@ async function createSession(s: Streamer, overrides: { youtubeBroadcastId?: stri
   const body = {
     mode: 'DEMOCRACY',
     ...(overrides.youtubeBroadcastId === null ? {} : { youtubeBroadcastId: overrides.youtubeBroadcastId ?? 'live1' }),
-    settings: { streamerLichessUsername: 'streamer', votingDurationSeconds: 1, gracePeriodSeconds: 1, ...overrides.settings },
+    settings: { streamerLichessUsername: 'streamer', roundDurationSeconds: 1, gracePeriodSeconds: 1, ...overrides.settings },
   }
   const res = await request(s.app.url).post('/api/sessions').set(s.auth).send(body).expect(201)
   return res.body.session.id as string
@@ -212,7 +212,7 @@ describe('a full audience round', () => {
 
   it('coalesces a burst of submissions into few round.updated events, ending complete', async () => {
     const s = await signIn(await startApp({ publishIntervalMs: 100 }))
-    const sessionId = await createSession(s, { settings: { votingDurationSeconds: 2, maxCandidatesPerRound: 50 } })
+    const sessionId = await createSession(s, { settings: { roundDurationSeconds: 2, maxCandidatesPerRound: 50 } })
     const ws = listen(s, sessionId)
     await ws.ready
     await reachAudienceRound(s, sessionId)
@@ -294,7 +294,7 @@ describe('ingestion lifecycle', () => {
 
   it('recovers when YouTube drops the connection: reopens the stream and keeps accepting submissions', async () => {
     const s = await signIn(await startApp())
-    const sessionId = await createSession(s, { settings: { votingDurationSeconds: 3 } })
+    const sessionId = await createSession(s, { settings: { roundDurationSeconds: 3 } })
     const round = await reachAudienceRound(s, sessionId)
 
     // Enough failures to make the stream give up twice (2 retries each), forcing reconnects.

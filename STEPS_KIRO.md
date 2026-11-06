@@ -764,3 +764,39 @@ Semantics follow the design doc (section 3.2): proposing and voting are separate
 - Candidate numbers (`vote 2`) follow the order moves were first proposed, the same order `round.updated` uses; the dashboard (Task 18) must display them with those numbers.
 - `Round.resultJson` now also holds `{extended: true}` while a round is open and the selection reason after it closes; anything reading it must tolerate both.
 - `gracePeriodSeconds` and `noVoteBehavior` are finally in use; `allowVoteChanges` and `tieBreak` are used too.
+
+---
+
+## Task 15 (revision): No Separate Voting — Proposals Are the Votes
+
+*Requested after Task 15 was committed: "There should ideally be no voting. There's only proposal of moves, which when duplicate acts like voting: more people want to play that move, so the move with the highest number wins."* This replaces the vote mechanics added in Task 15; the grace period, `round.extended`, tie-breaks and fallback behaviour are unchanged.
+
+### Steps Taken
+1. **Model:** a viewer proposes a move; viewers proposing the same move are that move's support (`submissionCount` = number of viewers currently proposing it). The move with the most support wins.
+2. **One voice per viewer:** a viewer backs one move at a time. A new proposal **replaces** the viewer's earlier one (the old row is kept for the record with `valid = false`, so it no longer counts); proposing the move they already back is a duplicate; going back to an earlier move reactivates its row. Without this rule a viewer could back three moves at once and count three times. `maxMovesPerViewer` was removed; `maxCandidatesPerRound` still caps distinct moves, and a switch can free a place.
+3. **Removed:** vote commands in the parser (`vote 2`, `!vote e5`, bare numbers: all chat again), `VoteService`, the `Vote` table (migration `…_remove_votes`), `voteCount` / `totalVotes` in the contracts and strategies, `allowVoteChanges`, `ChatEvent` type `VOTE`.
+4. **Renamed:** `votingDurationSeconds` → `roundDurationSeconds`, `noVoteBehavior` → `noProposalBehavior`; `round.updated` now carries `submissionCount` per candidate and `totalSubmissions`.
+5. **Strategy:** Democracy ranks by `submissionCount`; reasons read `most support (3 of 5 viewers)` or `tied at 1 viewer between 2 moves; proposed first | chosen at random`.
+6. **Dedup cache:** only message ids are cached now (see Debugging).
+7. PLAN.md (Task 15 text, the Task 18 voting panel became a how-to-play hint, diagram, requirements, acceptance criterion AC-05), README, and the demos (`demo:democracy`, `demo:pipeline`, `demo:manager`) updated.
+
+### CLI Commands Executed
+- `prisma migrate diff --from-schema-datamodel <old> --to-schema-datamodel <new> --script` into a new migration folder, `migrate deploy`, `generate`
+- `git checkout fd1912c -- parser.ts parser.test.ts` (the parser's only Task 15 change was vote commands, so the Task 14 version is exactly the right one); `git rm` for `voting.ts` and `voting.test.ts`
+- `pnpm exec vitest run` in each package; `pnpm turbo run build test --force`
+- the three demos and `demo:ingestion`
+
+### What Was Verified
+- Strategy (14 tests): most support wins whatever the order; a move proposed first does not beat a move more viewers proposed; RANDOM tie-break uniform among tied leaders only; DETERMINISTIC picks the move proposed first; properties.
+- Pipeline (new tests): replacement frees and moves support; a move nobody backs disappears; returning to an earlier move works and reuses its row (no unique-key clash); a switch can free a place in a full round; **a viewer submitting 12 different moves at once ends up backing exactly one**; 10 viewers proposing the same move at once give one candidate with support 10.
+- End to end (mock YouTube + mock Lichess): `e5` proposed first but `Nf6` backed by three viewers vs two → `Nf6` is played, reason `most support (3 of 5 viewers)`, dashboard tally `{e5: 2, Nf6: 3}`; switching viewers move the tally to `{Nf6: 3}` and leave the abandoned proposals on record as invalid; `2`, `vote 1`, `!vote e5`, `+1` are chat and change nothing; ties (random and deterministic), grace period, SKIP and ABORT as before.
+- Full `turbo build test --force` passes: modes 14, contracts 40, game-core 306, api 123, database 18.
+
+### Debugging Notes
+- **Real bug exposed by the new semantics:** the pipeline's duplicate cache remembered "alice already backs e5", and after alice moved to c5 and back, it wrongly rejected e5 as a duplicate. A viewer-and-move pair is no longer permanently true, so only message ids (which are) are cached; "who backs what" is always read from the database. The "going back to an earlier move" test caught it.
+- **Real intermittent bug found in a Task 10 test under full-suite load:** `MoveOutbox.enqueue` used Prisma's `upsert`, which can throw a unique-key error when two callers race, instead of returning the existing row. Fixed by catching the error and returning the winner's command. The test is now 8 rounds of 16 concurrent callers with different moves; without the fix it fails 3 out of 3 runs.
+- The pipeline demo collided with the Democracy demo run just before it: chat events outlive their round (their round link is set to null on delete) and message ids are unique across the database. Demos now use run-unique message ids and delete their own chat events.
+
+### Learnings
+- With replacement, "the move a viewer backs" is simply their one valid row; every consumer (Democracy now, Battle Royale scoring and Chaos later) reads the same aggregated list, so the semantics hold across modes. For Battle Royale the winners are the viewers whose *final* proposal was the winning move.
+- `CrowdChess_Product_and_Technical_Design_v1.md` still describes separate voting (section 3.2, 8.2, 8.4). It is the original design document and was left untouched; PLAN.md and the code are the current truth.

@@ -7,7 +7,7 @@ import {
   type YoutubeClient,
 } from '@crowdchess/adapters-youtube'
 import type { RoundUpdatedEvent } from '@crowdchess/contracts'
-import { CandidatePipeline, ChatCommandParser, VoteService } from '@crowdchess/game-core'
+import { CandidatePipeline, ChatCommandParser } from '@crowdchess/game-core'
 import { ORCHESTRATOR_OPTIONS } from '../config/config.js'
 import { EventBus } from '../events/event-bus.service.js'
 import type { ChatIngestionPort } from '../orchestrator/game-loop.js'
@@ -33,7 +33,6 @@ interface Run {
   abort: AbortController
   parser: ChatCommandParser
   pipeline: CandidatePipeline
-  voting: VoteService
   /** The round the parser's rate-limit history belongs to. */
   roundId?: string
   dirtyRoundId?: string
@@ -99,7 +98,6 @@ export class ChatIngestionService implements ChatIngestionPort, OnModuleDestroy 
       abort: new AbortController(),
       parser: new ChatCommandParser(),
       pipeline: new CandidatePipeline(this.prisma, { cache: this.cache }),
-      voting: new VoteService(this.prisma),
     }
     this.runs.set(sessionId, run)
     void this.follow(run, client, liveChatId)
@@ -188,11 +186,6 @@ export class ChatIngestionService implements ChatIngestionPort, OnModuleDestroy 
     )
     if (!parsed.ok) return // chatter, or an attempt that failed; nothing to store
 
-    if (parsed.kind === 'VOTE') {
-      const outcome = await run.voting.castVote(parsed, round.id)
-      if (outcome.result === 'VOTED' || outcome.result === 'CHANGED') this.markDirty(run, round.id)
-      return
-    }
     const outcome = await run.pipeline.processSubmission(parsed, round.id)
     if (outcome.result === 'ACCEPTED') this.markDirty(run, round.id)
   }
@@ -222,10 +215,9 @@ export class ChatIngestionService implements ChatIngestionPort, OnModuleDestroy 
         candidateId: c.candidateId,
         canonicalUci: c.canonicalUci,
         san: c.san,
-        voteCount: c.voteCount,
         submissionCount: c.submissionCount,
       })),
-      totalVotes: candidates.reduce((sum, c) => sum + c.voteCount, 0),
+      totalSubmissions: candidates.reduce((sum, c) => sum + c.submissionCount, 0),
     }
     await this.bus.publish(event)
   }

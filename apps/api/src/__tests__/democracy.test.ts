@@ -77,7 +77,7 @@ async function createSession(s: Streamer, settings: object = {}) {
     .send({
       mode: 'DEMOCRACY',
       youtubeBroadcastId: 'live1',
-      settings: { streamerLichessUsername: 'streamer', votingDurationSeconds: 2, gracePeriodSeconds: 1, ...settings },
+      settings: { streamerLichessUsername: 'streamer', roundDurationSeconds: 2, gracePeriodSeconds: 1, ...settings },
     })
     .expect(201)
   return res.body.session.id as string
@@ -120,38 +120,36 @@ function listen(s: Streamer, sessionId: string) {
 const say = (text: string, viewer: string) => youtube.addMessage(CHAT, { text, authorChannelId: viewer, authorDisplayName: viewer })
 const lastTally = (events: WSEvent[]) => {
   const update = [...events].reverse().find((e) => e.type === 'round.updated')
-  return update?.type === 'round.updated' ? Object.fromEntries(update.candidates.map((c) => [c.san, c.voteCount])) : undefined
+  return update?.type === 'round.updated' ? Object.fromEntries(update.candidates.map((c) => [c.san, c.submissionCount])) : undefined
 }
 
-describe('the votes decide', () => {
-  it('plays the move with the most votes, even though another was proposed first', async () => {
+describe('the move most viewers propose wins', () => {
+  it('plays the move with the most proposers, even though another was proposed first', async () => {
     const s = await signIn(await startApp())
     const sessionId = await createSession(s)
     const ws = listen(s, sessionId)
     await ws.ready
     const round = await reachAudienceRound(s, sessionId)
 
-    say('e5', 'UCalice') // #1, first proposed
+    say('e5', 'UCalice') // first proposed
     await vi.waitFor(async () => expect(await prisma(s).moveCandidate.count({ where: { roundId: round.id } })).toBe(1))
-    say('Nf6', 'UCbob') // #2
-    await vi.waitFor(async () => expect(await prisma(s).moveCandidate.count({ where: { roundId: round.id } })).toBe(2))
-    say('!move Nf6', 'UCcarol') // joins #2
-    say('vote 2', 'UCdan') // never proposed anything, votes for #2 by number
-    say('!vote e5', 'UCerin') // votes for #1 by move
+    say('Nf6', 'UCbob')
+    say('!move Nf6', 'UCcarol') // agreeing with bob is how carol adds her weight
+    say('Nf6', 'UCdan')
+    say('e5', 'UCerin')
 
     await vi.waitFor(() => expect(lastTally(ws.events)).toEqual({ e5: 2, Nf6: 3 }), { timeout: 3000 })
-    expect(lichess.botMoves).toEqual([]) // still voting
+    expect(lichess.botMoves).toEqual([]) // still collecting
 
     await vi.waitFor(() => expect(lichess.botMoves).toEqual(['game1:g8f6']), { timeout: 5000 })
     await waitForStatus(s, sessionId, 'STREAMER_TURN')
     const stored = await prisma(s).round.findUniqueOrThrow({ where: { id: round.id } })
     expect(stored).toMatchObject({ status: 'CONFIRMED', selectedMove: 'g8f6' })
-    expect(stored.resultJson).toMatchObject({ reason: expect.stringContaining('most votes (3 of 5 votes)') })
-    expect(await prisma(s).vote.count({ where: { roundId: round.id } })).toBe(5)
-    expect(await prisma(s).chatEvent.count({ where: { roundId: round.id, parsedType: 'VOTE' } })).toBe(2)
+    expect(stored.resultJson).toMatchObject({ reason: expect.stringContaining('most support (3 of 5 viewers)') })
+    expect(await prisma(s).moveCandidate.count({ where: { roundId: round.id, valid: true } })).toBe(5)
   })
 
-  it('viewers can change their votes, and the last tally is what counts', async () => {
+  it('viewers can change their minds: switching moves moves their support', async () => {
     const s = await signIn(await startApp())
     const sessionId = await createSession(s)
     const ws = listen(s, sessionId)
@@ -160,19 +158,21 @@ describe('the votes decide', () => {
 
     say('e5', 'UCalice')
     say('e5', 'UCbob')
-    await vi.waitFor(async () => expect(await prisma(s).vote.count({ where: { roundId: round.id } })).toBe(2))
+    await vi.waitFor(async () => expect(await prisma(s).moveCandidate.count({ where: { roundId: round.id, valid: true } })).toBe(2))
     say('Nf6', 'UCcarol')
     await vi.waitFor(() => expect(lastTally(ws.events)).toEqual({ e5: 2, Nf6: 1 }), { timeout: 3000 })
 
-    say('!vote Nf6', 'UCalice') // alice changes her mind
-    say('vote 2', 'UCbob') // so does bob
-    await vi.waitFor(() => expect(lastTally(ws.events)).toEqual({ e5: 0, Nf6: 3 }), { timeout: 3000 })
+    say('Nf6', 'UCalice') // alice switches
+    say('Nf6', 'UCbob') // so does bob: nobody is left on e5
+    await vi.waitFor(() => expect(lastTally(ws.events)).toEqual({ Nf6: 3 }), { timeout: 3000 })
 
     await vi.waitFor(() => expect(lichess.botMoves).toEqual(['game1:g8f6']), { timeout: 5000 })
-    expect(await prisma(s).vote.count({ where: { roundId: round.id } })).toBe(3) // still one per viewer
+    // one live proposal per viewer; the abandoned ones stay on record but no longer count
+    expect(await prisma(s).moveCandidate.count({ where: { roundId: round.id, valid: true } })).toBe(3)
+    expect(await prisma(s).moveCandidate.count({ where: { roundId: round.id, valid: false } })).toBe(2)
   })
 
-  it('ignores a vote for a candidate that does not exist', async () => {
+  it('there is no voting: numbers and "vote" commands are just chat', async () => {
     const s = await signIn(await startApp())
     const sessionId = await createSession(s)
     const ws = listen(s, sessionId)
@@ -180,10 +180,11 @@ describe('the votes decide', () => {
     const round = await reachAudienceRound(s, sessionId)
     say('e5', 'UCalice')
     await vi.waitFor(() => expect(lastTally(ws.events)).toEqual({ e5: 1 }), { timeout: 3000 })
-    say('vote 7', 'UCbob')
-    say('!vote d5', 'UCcarol') // legal for Black but nobody proposed it
-    await new Promise((r) => setTimeout(r, 300))
-    expect(await prisma(s).vote.count({ where: { roundId: round.id } })).toBe(1)
+    for (const text of ['2', 'vote 1', '!vote e5', '+1', '1']) say(text, 'UCbob')
+    await new Promise((r) => setTimeout(r, 400))
+    expect(await prisma(s).moveCandidate.count({ where: { roundId: round.id } })).toBe(1)
+    expect(await prisma(s).chatEvent.count({ where: { roundId: round.id } })).toBe(1)
+    expect(lastTally(ws.events)).toEqual({ e5: 1 })
   })
 })
 
@@ -198,7 +199,7 @@ describe('ties', () => {
 
     await vi.waitFor(() => expect(lichess.botMoves).toEqual(['game1:g8f6']), { timeout: 5000 })
     const stored = await prisma(s).round.findUniqueOrThrow({ where: { id: round.id } })
-    expect(stored.resultJson).toMatchObject({ reason: expect.stringMatching(/tied at 1 vote between 2 moves; proposed first/) })
+    expect(stored.resultJson).toMatchObject({ reason: expect.stringMatching(/tied at 1 viewer between 2 moves; proposed first/) })
   })
 
   it('RANDOM settles a tie with one of the tied moves, and says so', async () => {
@@ -218,7 +219,7 @@ describe('ties', () => {
 describe('when nobody answers', () => {
   it('extends once by the grace period, announces it, and uses a move that arrives in time', async () => {
     const s = await signIn(await startApp())
-    const sessionId = await createSession(s, { votingDurationSeconds: 1, gracePeriodSeconds: 2 })
+    const sessionId = await createSession(s, { roundDurationSeconds: 1, gracePeriodSeconds: 2 })
     const ws = listen(s, sessionId)
     await ws.ready
     const round = await reachAudienceRound(s, sessionId)
@@ -239,7 +240,7 @@ describe('when nobody answers', () => {
 
   it('SKIP (default): after the grace period CrowdChess plays its own legal move', async () => {
     const s = await signIn(await startApp())
-    const sessionId = await createSession(s, { votingDurationSeconds: 1, gracePeriodSeconds: 1, noVoteBehavior: 'SKIP' })
+    const sessionId = await createSession(s, { roundDurationSeconds: 1, gracePeriodSeconds: 1, noProposalBehavior: 'SKIP' })
     const ws = listen(s, sessionId)
     await ws.ready
     const round = await reachAudienceRound(s, sessionId)
@@ -255,19 +256,19 @@ describe('when nobody answers', () => {
 
   it('ABORT: after the grace period the session ends and no move is played', async () => {
     const s = await signIn(await startApp())
-    const sessionId = await createSession(s, { votingDurationSeconds: 1, gracePeriodSeconds: 1, noVoteBehavior: 'ABORT' })
+    const sessionId = await createSession(s, { roundDurationSeconds: 1, gracePeriodSeconds: 1, noProposalBehavior: 'ABORT' })
     await reachAudienceRound(s, sessionId)
 
     await waitForStatus(s, sessionId, 'ABORTED', 6000)
     const transition = await prisma(s).sessionTransition.findFirstOrThrow({ where: { sessionId, event: 'ABORT' } })
-    expect(transition.reason).toMatch(/noVoteBehavior is ABORT/)
+    expect(transition.reason).toMatch(/noProposalBehavior is ABORT/)
     expect(lichess.botMoves).toEqual([])
     await vi.waitFor(() => expect(lichess.games.get('game1')?.status).toBe('aborted'))
   })
 
   it('does not use the grace period when the chat is not attached (nobody could have answered)', async () => {
     const s = await signIn(await startApp())
-    const res = await request(s.app.url).post('/api/sessions').set(s.auth).send({ mode: 'DEMOCRACY', settings: { streamerLichessUsername: 'streamer', gracePeriodSeconds: 30, votingDurationSeconds: 30 } }).expect(201)
+    const res = await request(s.app.url).post('/api/sessions').set(s.auth).send({ mode: 'DEMOCRACY', settings: { streamerLichessUsername: 'streamer', gracePeriodSeconds: 30, roundDurationSeconds: 30 } }).expect(201)
     const sessionId = res.body.session.id as string
     await request(s.app.url).post(`/api/sessions/${sessionId}/start`).set(s.auth).expect(200)
     await waitForStatus(s, sessionId, 'WAITING_FOR_LICHESS_CHALLENGE')

@@ -74,7 +74,7 @@ See [PLAN.md](./PLAN.md) for the full implementation plan and [STEPS_KIRO.md](./
 
 | Mode | Input | Selection | Viewer Reward |
 | --- | --- | --- | --- |
-| Democracy | Propose + vote | Highest vote count | Optional participation stats |
+| Democracy | Propose (same move = support) | Most viewers proposing a move | Optional participation stats |
 | Battle Royale | Propose move | Most-supported candidate | Points for winning submission |
 | Chaos | Propose move | Random legal candidate | Optional participation stats |
 

@@ -54,22 +54,20 @@ describe('WebSocket Events', () => {
           candidateId: '550e8400-e29b-41d4-a716-446655440030',
           canonicalUci: 'g1f3',
           san: 'Nf3',
-          voteCount: 5,
           submissionCount: 3,
         },
         {
           candidateId: '550e8400-e29b-41d4-a716-446655440031',
           canonicalUci: 'e2e4',
           san: 'e4',
-          voteCount: 8,
           submissionCount: 8,
         },
       ],
-      totalVotes: 13,
+      totalSubmissions: 11,
     }
     const parsed = RoundUpdatedEventSchema.parse(event)
     expect(parsed.candidates).toHaveLength(2)
-    expect(parsed.totalVotes).toBe(13)
+    expect(parsed.totalSubmissions).toBe(11)
   })
 
   it('round.extended carries the new deadline', () => {

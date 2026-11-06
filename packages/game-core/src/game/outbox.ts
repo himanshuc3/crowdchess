@@ -15,11 +15,21 @@ export class MoveOutbox {
 
   /** Creates the command for a round, or returns the one that already exists. */
   async enqueue(input: { roundId: string; gameId: string; uci: string }): Promise<MoveCommand> {
-    return this.prisma.moveCommand.upsert({
-      where: { roundId: input.roundId },
-      create: { roundId: input.roundId, gameId: input.gameId, uci: input.uci },
-      update: {}, // an existing command wins; never overwrite the move already chosen
-    })
+    try {
+      return await this.prisma.moveCommand.upsert({
+        where: { roundId: input.roundId },
+        create: { roundId: input.roundId, gameId: input.gameId, uci: input.uci },
+        update: {}, // an existing command wins; never overwrite the move already chosen
+      })
+    } catch (err) {
+      // Two callers can both find no row and both insert; the loser's unique-key error means the
+      // winner's command exists, which is exactly what we wanted to return.
+      if ((err as { code?: string }).code === 'P2002') {
+        const existing = await this.prisma.moveCommand.findUnique({ where: { roundId: input.roundId } })
+        if (existing) return existing
+      }
+      throw err
+    }
   }
 
   get(roundId: string): Promise<MoveCommand | null> {

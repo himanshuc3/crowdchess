@@ -2,21 +2,22 @@ import type { GameMode, SessionSettings } from '@crowdchess/contracts'
 import type { GameModeStrategy, SelectionContext, SelectionResult, StrategyCandidate } from './strategy.js'
 
 export interface DemocracyOptions {
-  /** RANDOM picks among tied leaders; DETERMINISTIC always resolves a tie the same way. */
+  /** RANDOM picks among tied leaders; DETERMINISTIC picks the move proposed first. */
   tieBreak?: SessionSettings['tieBreak']
   /** Returns a number in [0, 1). Injected so tests can control the draw. */
   random?: () => number
 }
 
 /**
- * Democracy: the candidate with the most votes wins.
+ * Democracy: the move proposed by the most viewers wins.
  *
- * Ties (including the case where nobody has a vote) are settled by the tie-break:
+ * There is no separate vote. A viewer proposes a move, and other viewers proposing the same move
+ * add their weight to it. Candidates arrive ordered by when each move was first proposed, one per
+ * distinct move, and each viewer backs a single move at a time.
+ *
+ * A tie is settled by the tie-break:
  * - RANDOM: uniformly among the tied leaders.
- * - DETERMINISTIC: the one more viewers put forward, then the one put forward first. The same
- *   input always gives the same answer.
- *
- * Candidates arrive ordered by when each move was first put forward.
+ * - DETERMINISTIC: the move proposed first, so the same input always gives the same answer.
  */
 export function createDemocracyStrategy(options: DemocracyOptions = {}): GameModeStrategy {
   const tieBreak = options.tieBreak ?? 'RANDOM'
@@ -27,16 +28,15 @@ export function createDemocracyStrategy(options: DemocracyOptions = {}): GameMod
     select({ candidates }: SelectionContext): SelectionResult {
       if (candidates.length === 0) return { selected: false, reason: 'no candidates' }
 
-      const top = Math.max(...candidates.map((c) => c.voteCount))
-      const leaders = candidates.filter((c) => c.voteCount === top)
-      const totalVotes = candidates.reduce((sum, c) => sum + c.voteCount, 0)
-      const tally = `${top} of ${totalVotes} vote${totalVotes === 1 ? '' : 's'}`
+      const top = Math.max(...candidates.map((c) => c.submissionCount))
+      const leaders = candidates.filter((c) => c.submissionCount === top)
+      const total = candidates.reduce((sum, c) => sum + c.submissionCount, 0)
+      const tally = `${top} of ${total} viewer${total === 1 ? '' : 's'}`
 
-      if (leaders.length === 1) return win(leaders[0], `most votes (${tally})`)
+      if (leaders.length === 1) return win(leaders[0], `most support (${tally})`)
 
-      const [winner, how] = tieBreak === 'RANDOM' ? pickRandom(leaders, random) : pickDeterministic(leaders)
-      const field = top === 0 ? 'no votes cast' : `tied at ${top} vote${top === 1 ? '' : 's'}`
-      return win(winner, `${field} between ${leaders.length} moves; ${how}`)
+      const [winner, how] = tieBreak === 'RANDOM' ? pickRandom(leaders, random) : [leaders[0], 'proposed first']
+      return win(winner, `tied at ${top} viewer${top === 1 ? '' : 's'} between ${leaders.length} moves; ${how}`)
     },
   }
 }
@@ -48,14 +48,6 @@ function win(candidate: StrategyCandidate, reason: string): SelectionResult {
 function pickRandom(leaders: readonly StrategyCandidate[], random: () => number): [StrategyCandidate, string] {
   const index = Math.min(leaders.length - 1, Math.floor(random() * leaders.length))
   return [leaders[index], 'chosen at random']
-}
-
-function pickDeterministic(leaders: readonly StrategyCandidate[]): [StrategyCandidate, string] {
-  // Array.prototype.sort is stable, so candidates level on submissions keep their first-submitted order.
-  const sorted = [...leaders].sort((a, b) => b.submissionCount - a.submissionCount)
-  const winner = sorted[0]
-  const level = sorted.filter((c) => c.submissionCount === winner.submissionCount)
-  return [winner, level.length === 1 ? 'most viewers proposed it' : 'proposed first']
 }
 
 /**

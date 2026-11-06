@@ -16,7 +16,6 @@ afterAll(async () => {
 
 beforeEach(async () => {
   // Clean up all data between tests (order matters for foreign keys)
-  await prisma.vote.deleteMany()
   await prisma.moveCandidate.deleteMany()
   await prisma.chatEvent.deleteMany()
   await prisma.gameEvent.deleteMany()
@@ -70,7 +69,7 @@ describe('Session with Game and Round', () => {
         streamerUserId: user.id,
         mode: 'DEMOCRACY',
         status: 'DRAFT',
-        settingsJson: { votingDurationSeconds: 20 },
+        settingsJson: { roundDurationSeconds: 20 },
       },
     })
     expect(session.mode).toBe('DEMOCRACY')
@@ -159,49 +158,6 @@ describe('MoveCandidate deduplication', () => {
       data: { roundId, viewerId: 'UC_v1', canonicalUci: 'g1f3', san: 'Nf3', valid: true },
     })
     expect(c3.canonicalUci).toBe('g1f3')
-  })
-})
-
-describe('Vote unique constraint', () => {
-  it('enforces one vote per viewer per round', async () => {
-    const { roundId } = await createTestRound()
-
-    const candidate = await prisma.moveCandidate.create({
-      data: { roundId, viewerId: 'UC_v1', canonicalUci: 'e2e4', san: 'e4', valid: true },
-    })
-
-    await prisma.vote.create({
-      data: { roundId, viewerId: 'UC_voter1', candidateId: candidate.id },
-    })
-
-    // Same viewer voting again should fail (must use update instead)
-    await expect(
-      prisma.vote.create({
-        data: { roundId, viewerId: 'UC_voter1', candidateId: candidate.id },
-      }),
-    ).rejects.toThrow()
-  })
-
-  it('allows vote change via update', async () => {
-    const { roundId } = await createTestRound()
-
-    const c1 = await prisma.moveCandidate.create({
-      data: { roundId, viewerId: 'UC_v1', canonicalUci: 'e2e4', san: 'e4', valid: true },
-    })
-    const c2 = await prisma.moveCandidate.create({
-      data: { roundId, viewerId: 'UC_v2', canonicalUci: 'g1f3', san: 'Nf3', valid: true },
-    })
-
-    // Initial vote for c1
-    const vote = await prisma.vote.create({
-      data: { roundId, viewerId: 'UC_voter', candidateId: c1.id },
-    })
-    // Change vote to c2 (upsert pattern: find by unique, update)
-    const updated = await prisma.vote.update({
-      where: { id: vote.id },
-      data: { candidateId: c2.id },
-    })
-    expect(updated.candidateId).toBe(c2.id)
   })
 })
 

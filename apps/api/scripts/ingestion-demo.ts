@@ -1,7 +1,7 @@
 // Task 14 demo: `JWT_SECRET=$(openssl rand -hex 32) ENCRYPTION_KEY=$(openssl rand -hex 32) pnpm --filter @crowdchess/api demo:ingestion`
 // The streamer starts a session tied to a (mock) YouTube broadcast and plays 1.e4. The audience
 // answers in chat while the round is open; candidates appear on the dashboard WebSocket as they
-// come in. When the voting window ends the round closes and the first candidate is played.
+// come in. When the round ends, the move most viewers proposed is played.
 import WebSocket from 'ws'
 import { MockLichess } from '@crowdchess/adapters-lichess/testing'
 import { MockYoutube } from '@crowdchess/adapters-youtube/testing'
@@ -60,7 +60,7 @@ console.log(`Broadcasts: ${broadcasts.map((b: { id: string; title: string }) => 
 const { session } = await call('POST', '/api/sessions', token, {
   mode: 'DEMOCRACY',
   youtubeBroadcastId: 'live1',
-  settings: { streamerLichessUsername: 'streamer', votingDurationSeconds: 3 },
+  settings: { streamerLichessUsername: 'streamer', roundDurationSeconds: 3 },
 })
 const status = async () => (await call('GET', `/api/sessions/${session.id}`, token)).session.status as string
 
@@ -101,7 +101,7 @@ await say('erin', 'e2e4') // not legal for Black
 await say('frank', 'c5', 200)
 
 await until('bot reply', () => lichess.botMoves.length === 1)
-console.log(`\n${at()}  The bot played ${lichess.botMoves[0].split(':')[1]} on Lichess (the first candidate: alice's e5)`)
+console.log(`\n${at()}  The bot played ${lichess.botMoves[0].split(':')[1]} on Lichess (the move most viewers proposed: e5, by alice and dan)`)
 await until('streamer turn', async () => (await status()) === 'STREAMER_TURN')
 await sleep(300)
 

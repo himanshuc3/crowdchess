@@ -26,7 +26,7 @@ export type SessionStatus = z.infer<typeof SessionStatusSchema>
 
 export const RoundStatusSchema = z.enum([
   'PENDING', // Created but not yet open
-  'OPEN', // Accepting submissions/votes
+  'OPEN', // Accepting submissions
   'CLOSED', // Round closed, selecting move
   'SUBMITTING', // Move being submitted to Lichess
   'CONFIRMED', // Move confirmed by Lichess stream
@@ -52,7 +52,7 @@ export type BotColor = z.infer<typeof BotColorSchema>
 
 // ─── Chat Event Type ───
 
-export const ChatEventTypeSchema = z.enum(['MOVE_SUBMISSION', 'VOTE', 'OTHER'])
+export const ChatEventTypeSchema = z.enum(['MOVE_SUBMISSION', 'OTHER'])
 export type ChatEventType = z.infer<typeof ChatEventTypeSchema>
 
 // ─── Game Event Type (Lichess stream events) ───

@@ -42,12 +42,15 @@ describe('MoveOutbox', () => {
   })
 
   it('allows only one command per round under concurrent enqueues', async () => {
-    const { game, round } = await newRound()
-    const results = await Promise.all(
-      ['e7e5', 'c7c5', 'g8f6', 'b8c6'].map((uci) => outbox.enqueue({ roundId: round.id, gameId: game.id, uci })),
-    )
-    expect(new Set(results.map((r) => r.id)).size).toBe(1)
-    expect(await prisma.moveCommand.count({ where: { roundId: round.id } })).toBe(1)
+    // Repeated, with many callers each time, because the race is intermittent.
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const { game, round } = await newRound()
+      const ucis = ['e7e5', 'c7c5', 'g8f6', 'b8c6', 'd7d5', 'a7a6']
+      const results = await Promise.all(Array.from({ length: 16 }, (_, i) => outbox.enqueue({ roundId: round.id, gameId: game.id, uci: ucis[i % ucis.length] })))
+      expect(new Set(results.map((r) => r.id)).size).toBe(1)
+      expect(new Set(results.map((r) => r.uci)).size).toBe(1) // everyone sees the move that won
+      expect(await prisma.moveCommand.count({ where: { roundId: round.id } })).toBe(1)
+    }
   })
 
   it('markSent works once, then reports false', async () => {

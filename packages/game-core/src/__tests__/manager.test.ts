@@ -31,12 +31,12 @@ class ManualTimer implements RoundTimer {
   }
 }
 
-/** Picks the candidate with the most votes (ties: first). Enough to exercise the manager. */
-const mostVoted: GameModeStrategy = {
+/** Picks the move most viewers proposed (ties: first). Enough to exercise the manager. */
+const mostSupported: GameModeStrategy = {
   mode: 'DEMOCRACY',
   select({ candidates }) {
-    const best = [...candidates].sort((a, b) => b.voteCount - a.voteCount)[0]
-    return { selected: true, candidateId: best.candidateId, canonicalUci: best.canonicalUci, reason: 'most votes' }
+    const best = [...candidates].sort((a, b) => b.submissionCount - a.submissionCount)[0]
+    return { selected: true, candidateId: best.candidateId, canonicalUci: best.canonicalUci, reason: 'most support' }
   },
 }
 
@@ -69,14 +69,13 @@ async function newGame(fen = AFTER_E4) {
   return { session, game }
 }
 
-async function addCandidate(roundId: string, uci: string, san: string, votes = 0) {
-  const candidate = await prisma.moveCandidate.create({
-    data: { roundId, viewerId: `v-${uci}`, canonicalUci: uci, san },
-  })
-  for (let i = 0; i < votes; i++) {
-    await prisma.vote.create({ data: { roundId, viewerId: `${uci}-voter-${i}`, candidateId: candidate.id } })
+/** A move proposed by `supporters` different viewers (one row each). Returns the first row. */
+async function addCandidate(roundId: string, uci: string, san: string, supporters = 1) {
+  const first = await prisma.moveCandidate.create({ data: { roundId, viewerId: `v-${uci}`, canonicalUci: uci, san } })
+  for (let i = 1; i < supporters; i++) {
+    await prisma.moveCandidate.create({ data: { roundId, viewerId: `v-${uci}-${i}`, canonicalUci: uci, san } })
   }
-  return candidate
+  return first
 }
 
 describe('openRound', () => {
@@ -174,7 +173,7 @@ describe('selectMove', () => {
     await addCandidate(round.id, 'c7c5', 'c5', 3)
     await manager.closeRound(round.id)
 
-    const result = await manager.selectMove(round.id, mostVoted)
+    const result = await manager.selectMove(round.id, mostSupported)
     expect(result).toMatchObject({ outcome: 'SELECTED', uci: 'c7c5', san: 'c5', fen: AFTER_E4 })
 
     const stored = await manager.getRound(round.id)
@@ -188,10 +187,10 @@ describe('selectMove', () => {
     const { round } = await manager.openRound(game.id)
     await addCandidate(round.id, 'e7e5', 'e5', 1)
     await manager.closeRound(round.id)
-    await manager.selectMove(round.id, mostVoted)
+    await manager.selectMove(round.id, mostSupported)
 
     let calls = 0
-    const counting: GameModeStrategy = { mode: 'DEMOCRACY', select: (c) => (calls++, mostVoted.select(c)) }
+    const counting: GameModeStrategy = { mode: 'DEMOCRACY', select: (c) => (calls++, mostSupported.select(c)) }
     const again = await manager.selectMove(round.id, counting)
     expect(again).toMatchObject({ outcome: 'ALREADY_SELECTED', uci: 'e7e5', san: 'e5' })
     expect(calls).toBe(0)
@@ -200,14 +199,14 @@ describe('selectMove', () => {
   it('requires the round to be CLOSED', async () => {
     const { game } = await newGame()
     const { round } = await manager.openRound(game.id)
-    await expect(manager.selectMove(round.id, mostVoted)).rejects.toThrow(InvalidRoundStateError)
+    await expect(manager.selectMove(round.id, mostSupported)).rejects.toThrow(InvalidRoundStateError)
   })
 
   it('expires the round when there are no candidates', async () => {
     const { game } = await newGame()
     const { round } = await manager.openRound(game.id)
     await manager.closeRound(round.id)
-    expect(await manager.selectMove(round.id, mostVoted)).toEqual({ outcome: 'NO_CANDIDATES', roundId: round.id })
+    expect(await manager.selectMove(round.id, mostSupported)).toEqual({ outcome: 'NO_CANDIDATES', roundId: round.id })
     expect((await manager.getRound(round.id)).status).toBe('EXPIRED')
   })
 
@@ -255,13 +254,13 @@ describe('selectMove', () => {
       where: { id: game.id },
       data: { currentFen: applyMove(applyMove(AFTER_E4, 'e7e5'), 'g1f3') },
     })
-    expect(await manager.selectMove(round.id, mostVoted)).toEqual({ outcome: 'STALE', roundId: round.id })
+    expect(await manager.selectMove(round.id, mostSupported)).toEqual({ outcome: 'STALE', roundId: round.id })
     expect((await manager.getRound(round.id)).status).toBe('SKIPPED')
   })
 })
 
 describe('syncPosition: streamer moves during a round', () => {
-  it('skips the open round, discards its candidates and votes, and cancels the timer', async () => {
+  it('skips the open round, discards its candidates, and cancels the timer', async () => {
     const { game } = await newGame()
     const { round } = await manager.openRound(game.id)
     await addCandidate(round.id, 'e7e5', 'e5', 2)
@@ -274,7 +273,6 @@ describe('syncPosition: streamer moves during a round', () => {
     expect(timer.callbacks.has(round.id)).toBe(false)
     const candidates = await prisma.moveCandidate.findMany({ where: { roundId: round.id } })
     expect(candidates.every((c) => !c.valid)).toBe(true)
-    expect(await prisma.vote.count({ where: { roundId: round.id } })).toBe(0)
     expect(RoundClosedEventSchema.parse(events.at(-1)).status).toBe('SKIPPED')
   })
 
@@ -314,7 +312,7 @@ describe('syncPosition: confirming the bot move', () => {
     const { round } = await manager.openRound(game.id)
     await addCandidate(round.id, 'e7e5', 'e5', 1)
     await manager.closeRound(round.id)
-    await manager.selectMove(round.id, mostVoted)
+    await manager.selectMove(round.id, mostSupported)
     return { game, round }
   }
 

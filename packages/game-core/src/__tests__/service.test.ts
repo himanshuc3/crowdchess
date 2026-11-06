@@ -30,7 +30,7 @@ beforeEach(() => {
 })
 
 async function newSession() {
-  return service.create({ streamerUserId, mode: 'DEMOCRACY', settings: { votingDurationSeconds: 20 } })
+  return service.create({ streamerUserId, mode: 'DEMOCRACY', settings: { roundDurationSeconds: 20 } })
 }
 
 describe('SessionStateService', () => {

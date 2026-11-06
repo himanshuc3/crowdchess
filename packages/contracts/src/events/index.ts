@@ -43,13 +43,14 @@ export const RoundExtendedEventSchema = z.object({
 export type RoundExtendedEvent = z.infer<typeof RoundExtendedEventSchema>
 
 // ─── round.updated ───
-// Pushed when candidate list or vote counts change.
+// Pushed when the candidate list or the support for a move changes.
+// `submissionCount` is how many viewers are currently proposing the move; the move with the most wins
+// (Democracy). A viewer backs one move at a time, so `totalSubmissions` is the number of active proposers.
 
 export const CandidateSummarySchema = z.object({
   candidateId: z.string().uuid(),
   canonicalUci: z.string().min(1),
   san: z.string().min(1),
-  voteCount: z.number().int().nonnegative(),
   submissionCount: z.number().int().nonnegative(),
 })
 
@@ -58,7 +59,7 @@ export const RoundUpdatedEventSchema = z.object({
   sessionId: z.string().uuid(),
   roundId: z.string().uuid(),
   candidates: z.array(CandidateSummarySchema),
-  totalVotes: z.number().int().nonnegative(),
+  totalSubmissions: z.number().int().nonnegative(),
 })
 export type RoundUpdatedEvent = z.infer<typeof RoundUpdatedEventSchema>
 

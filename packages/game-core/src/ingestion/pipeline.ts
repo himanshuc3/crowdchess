@@ -15,8 +15,8 @@ export type SubmissionOutcome =
       newMove: boolean
       /** Distinct moves now in the round. */
       moveCount: number
-      /** True if proposing the move also set the viewer's vote (Democracy rounds). */
-      voted: boolean
+      /** The move this viewer was backing before, if this proposal replaced it. */
+      replaced: string | null
     }
   | { result: Exclude<SubmissionResult, 'ACCEPTED'>; reason: string }
 
@@ -32,15 +32,16 @@ export interface CandidatePipelineOptions {
   cacheTtlMs?: number
 }
 
-/** Everything that changes a round's candidates or votes takes this lock first. */
+/** Everything that changes a round's candidates takes this lock first. */
 export const roundLockKey = (roundId: string) => roundId
 
 /**
  * Turns parsed chat submissions into stored candidates for an audience round.
  *
  * For each submission it checks the round is open and current, re-validates the move against the
- * game's position, enforces the per-viewer and per-round limits, and stores a `ChatEvent` plus a
- * `MoveCandidate`. Duplicates are caught by the database's unique keys (message id; round +
+ * game's position, enforces the per-round limit, and stores a `ChatEvent` plus a `MoveCandidate`.
+ * A viewer backs one move at a time: proposing a different move retires their earlier proposal, and
+ * several viewers proposing the same move is how the audience shows agreement. Duplicates are caught by the database's unique keys (message id; round +
  * viewer + move) and, ahead of them, by an optional cache. Submissions for one round are
  * serialised with a database advisory lock, so the limits hold under concurrency.
  */
@@ -57,12 +58,12 @@ export class CandidatePipeline {
   }
 
   async processSubmission(submission: ParsedSubmission, roundId: string): Promise<SubmissionOutcome> {
+    // Only message ids are cached: "this message was processed" stays true forever. Which move a
+    // viewer backs changes when they switch, so that is always read from the database.
     const messageKey = `msg:${submission.messageId}`
-    const moveKey = `cand:${roundId}:${submission.viewerId}:${submission.canonicalUci}`
 
     // Cheap duplicate check first. Cache trouble must never block a submission.
     if (await this.cached(messageKey)) return reject('REJECTED_DUPLICATE', 'This message was already processed')
-    if (await this.cached(moveKey)) return reject('REJECTED_DUPLICATE', 'You already put this move forward')
 
     const outcome = await this.prisma.$transaction(async (tx) => {
       // One submission at a time per round, so the counting below is exact.
@@ -89,58 +90,52 @@ export class CandidatePipeline {
       if (await tx.chatEvent.findUnique({ where: { platformMessageId: submission.messageId } })) {
         return reject('REJECTED_DUPLICATE', 'This message was already processed')
       }
-      const sameViewerSameMove = await tx.moveCandidate.findUnique({
-        where: { roundId_viewerId_canonicalUci: { roundId, viewerId: submission.viewerId, canonicalUci: submission.canonicalUci } },
-      })
-      if (sameViewerSameMove) {
+
+      // A viewer backs one move at a time. Proposing the move they already back changes nothing.
+      const mine = await tx.moveCandidate.findMany({ where: { roundId, viewerId: submission.viewerId, valid: true } })
+      if (mine.some((c) => c.canonicalUci === submission.canonicalUci)) {
         // Keep a record of the repeat, but nothing about the candidates changes.
         await tx.chatEvent.create({ data: chatEventData(submission, roundId) })
         return reject('REJECTED_DUPLICATE', 'You already put this move forward')
       }
 
+      // Count the moves as they would be once this viewer's earlier proposal (if any) is retired.
       const settings = SessionSettingsSchema.parse(game.session.settingsJson ?? {})
-      const mine = await tx.moveCandidate.count({ where: { roundId, viewerId: submission.viewerId, valid: true } })
-      if (mine >= settings.maxMovesPerViewer) {
-        return reject('REJECTED_RATE_LIMITED', `You can put forward at most ${settings.maxMovesPerViewer} different moves per round`)
-      }
-      const moves = await tx.moveCandidate.groupBy({ by: ['canonicalUci'], where: { roundId, valid: true } })
-      const newMove = !moves.some((m) => m.canonicalUci === submission.canonicalUci)
-      if (newMove && moves.length >= settings.maxCandidatesPerRound) {
+      const retiring = new Set(mine.map((c) => c.id))
+      const others = (await tx.moveCandidate.findMany({ where: { roundId, valid: true }, select: { id: true, canonicalUci: true } })).filter((c) => !retiring.has(c.id))
+      const distinct = new Set(others.map((c) => c.canonicalUci))
+      const newMove = !distinct.has(submission.canonicalUci)
+      if (newMove && distinct.size >= settings.maxCandidatesPerRound) {
         return reject('REJECTED_ROUND_FULL', 'This round already has the maximum number of different moves')
       }
 
       await tx.chatEvent.create({ data: chatEventData(submission, roundId) })
-      const candidate = await tx.moveCandidate.create({
-        data: { roundId, viewerId: submission.viewerId, canonicalUci: submission.canonicalUci, san: submission.san },
-      })
+      if (retiring.size > 0) await tx.moveCandidate.updateMany({ where: { id: { in: [...retiring] } }, data: { valid: false } })
 
-      // In Democracy, proposing a move is also a vote for it. The viewer's latest proposal is their
-      // vote if vote changes are allowed; otherwise only their first one counts.
-      let voted = false
-      if (round.mode === 'DEMOCRACY') {
-        const existing = await tx.vote.findUnique({ where: { roundId_viewerId: { roundId, viewerId: submission.viewerId } } })
-        if (!existing) {
-          await tx.vote.create({ data: { roundId, viewerId: submission.viewerId, candidateId: candidate.id } })
-          voted = true
-        } else if (settings.allowVoteChanges) {
-          await tx.vote.update({ where: { id: existing.id }, data: { candidateId: candidate.id } })
-          voted = true
-        }
-      }
+      // The viewer may have backed this move earlier in the round and then moved away from it:
+      // bring that row back rather than creating a second one (the table is unique on viewer + move).
+      const earlier = await tx.moveCandidate.findUnique({
+        where: { roundId_viewerId_canonicalUci: { roundId, viewerId: submission.viewerId, canonicalUci: submission.canonicalUci } },
+      })
+      const candidate = earlier
+        ? await tx.moveCandidate.update({ where: { id: earlier.id }, data: { valid: true, createdAt: new Date() } })
+        : await tx.moveCandidate.create({
+            data: { roundId, viewerId: submission.viewerId, canonicalUci: submission.canonicalUci, san: submission.san },
+          })
       return {
         result: 'ACCEPTED' as const,
         candidateId: candidate.id,
         canonicalUci: candidate.canonicalUci,
         san: candidate.san,
         newMove,
-        moveCount: moves.length + (newMove ? 1 : 0),
-        voted,
+        moveCount: distinct.size + (newMove ? 1 : 0),
+        replaced: mine[0]?.canonicalUci ?? null,
       }
     })
 
     // Remember what is now stored, after the commit, so the cache never runs ahead of the database.
     if (outcome.result === 'ACCEPTED' || (outcome.result === 'REJECTED_DUPLICATE' && outcome.reason.startsWith('You already'))) {
-      await this.remember(messageKey, moveKey)
+      await this.remember(messageKey)
     }
     return outcome
   }
@@ -150,7 +145,6 @@ export class CandidatePipeline {
     const rows = await this.prisma.moveCandidate.findMany({
       where: { roundId, valid: true },
       orderBy: { createdAt: 'asc' },
-      include: { _count: { select: { votes: true } } },
     })
     return aggregateCandidates(rows)
   }

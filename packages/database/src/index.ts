@@ -15,7 +15,6 @@ export type {
   MoveCommand,
   ChatEvent,
   MoveCandidate,
-  Vote,
   Score,
   GameEvent,
 } from './generated/index.js'
