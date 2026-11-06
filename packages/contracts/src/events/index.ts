@@ -31,6 +31,17 @@ export const RoundOpenedEventSchema = z.object({
 })
 export type RoundOpenedEvent = z.infer<typeof RoundOpenedEventSchema>
 
+// ─── round.extended ───
+// Pushed when a round with no audience moves is given its one grace period.
+
+export const RoundExtendedEventSchema = z.object({
+  type: z.literal('round.extended'),
+  sessionId: z.string().uuid(),
+  roundId: z.string().uuid(),
+  closesAt: z.string().datetime(),
+})
+export type RoundExtendedEvent = z.infer<typeof RoundExtendedEventSchema>
+
 // ─── round.updated ───
 // Pushed when candidate list or vote counts change.
 
@@ -116,6 +127,7 @@ export type LeaderboardUpdatedEvent = z.infer<typeof LeaderboardUpdatedEventSche
 export const WSEventSchema = z.discriminatedUnion('type', [
   SessionUpdatedEventSchema,
   RoundOpenedEventSchema,
+  RoundExtendedEventSchema,
   RoundUpdatedEventSchema,
   RoundClosedEventSchema,
   GameStateEventSchema,
@@ -129,6 +141,7 @@ export type WSEvent = z.infer<typeof WSEventSchema>
 export const WS_EVENT_TYPES = [
   'session.updated',
   'round.opened',
+  'round.extended',
   'round.updated',
   'round.closed',
   'game.state',

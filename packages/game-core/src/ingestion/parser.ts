@@ -19,6 +19,7 @@ export interface ParseContext {
 
 export interface ParsedSubmission {
   ok: true
+  kind: 'MOVE'
   messageId: string
   viewerId: string
   viewerDisplayName: string
@@ -30,6 +31,18 @@ export interface ParsedSubmission {
   notation: MoveNotation
   /** True if the viewer used an explicit command prefix such as `!move`. */
   usedPrefix: boolean
+}
+
+/** A vote for one of the round's candidates, by its number on the dashboard or by naming the move. */
+export interface ParsedVote {
+  ok: true
+  kind: 'VOTE'
+  messageId: string
+  viewerId: string
+  viewerDisplayName: string
+  publishedAt: Date
+  rawText: string
+  target: { type: 'index'; index: number } | { type: 'move'; canonicalUci: string; san: string }
 }
 
 export type RejectionReason =
@@ -52,7 +65,7 @@ export interface Rejection {
   retryAfterMs?: number
 }
 
-export type ParseResult = ParsedSubmission | Rejection
+export type ParseResult = ParsedSubmission | ParsedVote | Rejection
 
 export interface ChatCommandParserOptions {
   /** Defaults to 5 attempts per viewer per 10 seconds. */
@@ -113,6 +126,12 @@ export class ChatCommandParser {
       return reject('DUPLICATE_MESSAGE', 'This message was already processed', false)
     }
 
+    const vote = extractVote(input.text)
+    if (vote) {
+      const parsedVote = this.parseVote(input, vote, context, reject)
+      if (parsedVote) return parsedVote
+    }
+
     const extracted = extractMoveText(input.text)
     if (!extracted) return reject('NOT_A_MOVE', 'Not a move', true)
     const { moveText, usedPrefix, explicit } = extracted
@@ -132,6 +151,7 @@ export class ChatCommandParser {
 
     return {
       ok: true,
+      kind: 'MOVE',
       messageId: input.messageId,
       viewerId: input.viewerId,
       viewerDisplayName: input.viewerDisplayName ?? '',
@@ -142,6 +162,40 @@ export class ChatCommandParser {
       notation: resolved.move.notation,
       usedPrefix,
     }
+  }
+
+  /**
+   * A message that looks like a vote. Returns the vote or a rejection, or null if it turns out not
+   * to be one after all (so it can still be read as a move or as chatter).
+   */
+  private parseVote(
+    input: ChatSubmissionInput,
+    vote: ExtractedVote,
+    context: ParseContext,
+    reject: (r: RejectionReason, m: string, i: boolean, e?: Partial<Rejection>) => Rejection,
+  ): ParsedVote | Rejection | null {
+    const base = {
+      ok: true as const,
+      kind: 'VOTE' as const,
+      messageId: input.messageId,
+      viewerId: input.viewerId,
+      viewerDisplayName: input.viewerDisplayName ?? '',
+      publishedAt: input.publishedAt,
+      rawText: input.text,
+    }
+    if (vote.kind === 'index') {
+      if (vote.index < 1) return vote.explicit ? reject('MALFORMED', 'Candidates are numbered from 1', false) : null
+      return this.rateLimited(input, reject) ?? { ...base, target: { type: 'index', index: vote.index } }
+    }
+
+    const resolved = resolve(vote.moveText, context.fen)
+    if (!resolved.valid) {
+      if (resolved.reason === 'MALFORMED' || resolved.reason === 'EMPTY') {
+        return this.rateLimited(input, reject) ?? reject('MALFORMED', `"${truncate(vote.moveText)}" is not a move to vote for`, false)
+      }
+      return this.rateLimited(input, reject) ?? reject(resolved.reason, resolved.message, false)
+    }
+    return this.rateLimited(input, reject) ?? { ...base, target: { type: 'move', canonicalUci: resolved.move.uci, san: resolved.move.san } }
   }
 
   /** Clears the rate-limit history (e.g. at the start of a new round). Message ids are kept. */
@@ -162,6 +216,26 @@ export class ChatCommandParser {
     if (this.seen.size > this.seenCapacity) this.seen.delete(this.seen.keys().next().value as string)
     return true
   }
+}
+
+type ExtractedVote =
+  | { kind: 'index'; index: number; explicit: boolean }
+  | { kind: 'move'; moveText: string }
+
+/** `vote 2`, `!vote 2`, `/v 2`, `#2`, `+2`, `!2`, or just `2`. */
+const VOTE_INDEX = /^(?:((?:[!/](?:vote|v)|vote)\s*[:#]?\s*)|[#+!])?\s*(\d{1,2})$/i
+/** `vote e5`, `!vote Nf3`, `/v e2e4`: a vote for the candidate that is that move. */
+const VOTE_MOVE = /^(?:[!/](?:vote|v)|vote)[:\s]+(\S{1,14})$/i
+
+/** Recognises vote commands. Returns null for anything else. */
+function extractVote(text: string): ExtractedVote | null {
+  if (text.length === 0 || text.length > MAX_MESSAGE_LENGTH) return null
+  const cleaned = text.normalize('NFKC').replace(ZERO_WIDTH, '').trim()
+  const index = VOTE_INDEX.exec(cleaned)
+  if (index) return { kind: 'index', index: Number(index[2]), explicit: index[1] !== undefined }
+  const move = VOTE_MOVE.exec(cleaned)
+  if (move) return { kind: 'move', moveText: move[1].replace(/[.,;:]+$/, '') }
+  return null
 }
 
 /** The text of the move inside a chat message, or null if the message cannot be a move. */

@@ -9,9 +9,11 @@ import {
   type LichessGameStatus,
 } from '@crowdchess/adapters-lichess'
 import { isCheck, isCheckmate, isGameOver, isStalemate, parseMove, replayMoves, whoseTurn } from '@crowdchess/chess'
-import { SessionSettingsSchema, type SessionSettings, type SessionStatus, type WSEvent } from '@crowdchess/contracts'
+import { SessionSettingsSchema, type GameMode, type SessionSettings, type SessionStatus, type WSEvent } from '@crowdchess/contracts'
 import type { Game, PrismaClient, Round } from '@crowdchess/database'
+import { createStrategy } from '@crowdchess/modes'
 import {
+  BOT_VIEWER_PREFIX,
   ConcurrentTransitionError,
   eventsToReach,
   GameManager,
@@ -436,15 +438,16 @@ export class GameLoop {
    * the hardcoded bot move is added so the game still goes on.
    */
   private async playBotTurn(run: GameRun, game: Game, fen: string): Promise<void> {
-    const { prisma, manager, outbox, ingestion } = this.deps
+    const { manager, outbox, ingestion } = this.deps
     const live = ingestion?.isActive(run.sessionId) ?? false
+    const settings = await this.settingsOf(run.sessionId)
+    const graceMs = live ? settings.gracePeriodSeconds * 1000 : 0
 
     let round: Round | null = await manager.getActiveRound(game.id)
     if (!round) {
       try {
-        const settings = await this.settingsOf(run.sessionId)
         const durationMs = live ? settings.votingDurationSeconds * 1000 : 1_000
-        round = (await manager.openRound(game.id, { durationMs })).round
+        round = (await manager.openRound(game.id, { durationMs, graceMs })).round
       } catch (err) {
         if (err instanceof RoundConflictError) {
           this.deps.logger.warn(`Game ${run.lichessGameId}: ${err.message}; waiting for Lichess`)
@@ -460,12 +463,23 @@ export class GameLoop {
         return
       }
       await ingestion?.flush(run.sessionId)
-      round = await manager.closeRound(round.id)
+      if (live) {
+        // At the deadline: close, or give a round nobody has answered its one grace period.
+        const settled = await manager.settleDeadline(round.id, graceMs)
+        round = await manager.getRound(round.id)
+        if (settled.action === 'EXTENDED' || round.status === 'OPEN') {
+          this.scheduleDeadline(run, round)
+          return
+        }
+      } else {
+        round = await manager.closeRound(round.id)
+      }
     }
 
     if (round.status === 'CLOSED') {
-      await this.ensureCandidate(round, fen, live)
-      const result = await manager.selectMove(round.id, firstCandidateStrategy)
+      if (!(await this.ensureCandidate(run, round, fen, live, settings))) return
+      const strategy = createStrategy(round.mode as GameMode, settings) ?? firstCandidateStrategy
+      const result = await manager.selectMove(round.id, strategy)
       if (result.outcome !== 'SELECTED' && result.outcome !== 'ALREADY_SELECTED') {
         this.deps.logger.warn(`Game ${run.lichessGameId}: round ${round.id} ended without a move (${result.outcome})`)
         return
@@ -479,18 +493,30 @@ export class GameLoop {
     await this.dispatch(run, round.id)
   }
 
-  /** Makes sure the closed round has something to select: the audience's moves, else the bot's own. */
-  private async ensureCandidate(round: Round, fen: string, live: boolean): Promise<void> {
+  /**
+   * Makes sure the closed round has something to select. If the audience put nothing forward (even
+   * after the grace period), the session's `noVoteBehavior` decides: SKIP lets CrowdChess play its
+   * own move (chess has no pass, and it must be a legal one), ABORT ends the session.
+   * Returns false if the session was ended instead.
+   */
+  private async ensureCandidate(run: GameRun, round: Round, fen: string, live: boolean, settings: SessionSettings): Promise<boolean> {
     const { prisma } = this.deps
-    if ((await prisma.moveCandidate.count({ where: { roundId: round.id, valid: true } })) > 0) return
+    if ((await prisma.moveCandidate.count({ where: { roundId: round.id, valid: true } })) > 0) return true
+
+    if (live && settings.noVoteBehavior === 'ABORT') {
+      this.deps.logger.log(`Round ${round.id}: the audience put no move forward; aborting the session as configured`)
+      await this.apply(run.sessionId, { type: 'ABORT' }, 'no audience moves after the grace period (noVoteBehavior is ABORT)')
+      return false
+    }
     const uci = chooseHardcodedMove(fen)
-    if (!uci) return // no legal move; Lichess will end the game
-    if (live) this.deps.logger.log(`Round ${round.id}: no audience moves, falling back to the bot's own (${uci})`)
+    if (!uci) return true // no legal move; Lichess will end the game
+    if (live) this.deps.logger.log(`Round ${round.id}: no audience moves, playing the bot's own (${uci})`)
     await prisma.moveCandidate.upsert({
-      where: { roundId_viewerId_canonicalUci: { roundId: round.id, viewerId: 'bot:fallback', canonicalUci: uci } },
-      create: { roundId: round.id, viewerId: 'bot:fallback', canonicalUci: uci, san: parseMove(uci, fen).san },
+      where: { roundId_viewerId_canonicalUci: { roundId: round.id, viewerId: `${BOT_VIEWER_PREFIX}fallback`, canonicalUci: uci } },
+      create: { roundId: round.id, viewerId: `${BOT_VIEWER_PREFIX}fallback`, canonicalUci: uci, san: parseMove(uci, fen).san },
       update: {},
     })
+    return true
   }
 
   /** Arranges for the round to be finished when its voting window ends. */

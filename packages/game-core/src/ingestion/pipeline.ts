@@ -15,6 +15,8 @@ export type SubmissionOutcome =
       newMove: boolean
       /** Distinct moves now in the round. */
       moveCount: number
+      /** True if proposing the move also set the viewer's vote (Democracy rounds). */
+      voted: boolean
     }
   | { result: Exclude<SubmissionResult, 'ACCEPTED'>; reason: string }
 
@@ -30,7 +32,8 @@ export interface CandidatePipelineOptions {
   cacheTtlMs?: number
 }
 
-const lockKey = (roundId: string) => roundId
+/** Everything that changes a round's candidates or votes takes this lock first. */
+export const roundLockKey = (roundId: string) => roundId
 
 /**
  * Turns parsed chat submissions into stored candidates for an audience round.
@@ -63,7 +66,7 @@ export class CandidatePipeline {
 
     const outcome = await this.prisma.$transaction(async (tx) => {
       // One submission at a time per round, so the counting below is exact.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey(roundId)}))`
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${roundLockKey(roundId)}))`
 
       const round = await tx.round.findUnique({
         where: { id: roundId },
@@ -110,6 +113,20 @@ export class CandidatePipeline {
       const candidate = await tx.moveCandidate.create({
         data: { roundId, viewerId: submission.viewerId, canonicalUci: submission.canonicalUci, san: submission.san },
       })
+
+      // In Democracy, proposing a move is also a vote for it. The viewer's latest proposal is their
+      // vote if vote changes are allowed; otherwise only their first one counts.
+      let voted = false
+      if (round.mode === 'DEMOCRACY') {
+        const existing = await tx.vote.findUnique({ where: { roundId_viewerId: { roundId, viewerId: submission.viewerId } } })
+        if (!existing) {
+          await tx.vote.create({ data: { roundId, viewerId: submission.viewerId, candidateId: candidate.id } })
+          voted = true
+        } else if (settings.allowVoteChanges) {
+          await tx.vote.update({ where: { id: existing.id }, data: { candidateId: candidate.id } })
+          voted = true
+        }
+      }
       return {
         result: 'ACCEPTED' as const,
         candidateId: candidate.id,
@@ -117,6 +134,7 @@ export class CandidatePipeline {
         san: candidate.san,
         newMove,
         moveCount: moves.length + (newMove ? 1 : 0),
+        voted,
       }
     })
 

@@ -31,7 +31,7 @@ afterEach(async () => {
 const fast: ChatStreamOptions = { minIntervalMs: 1, backoff: { baseMs: 1, maxMs: 4 } }
 
 /** Collects messages until `count` arrive (or the stream throws), then stops it. */
-async function take(options: ChatStreamOptions, count: number, during?: () => void): Promise<ChatMessage[]> {
+async function take(options: ChatStreamOptions, count: number, during?: () => unknown): Promise<ChatMessage[]> {
   const abort = new AbortController()
   const out: ChatMessage[] = []
   setTimeout(() => during?.(), 5)
@@ -54,7 +54,11 @@ describe('streamChat', () => {
 
   it('skips messages that were already in the chat when asked to', async () => {
     mock.addMessage(CHAT, { text: 'old', id: 'old1' })
-    const messages = await take({ skipExisting: true }, 1, () => mock.addMessage(CHAT, { text: 'new', id: 'new1' }))
+    // The new message must arrive after the first poll, or it would count as "already there".
+    const messages = await take({ skipExisting: true }, 1, async () => {
+      await vi.waitFor(() => expect(mock.requests.some((r) => r.includes('liveChat/messages'))).toBe(true))
+      mock.addMessage(CHAT, { text: 'new', id: 'new1' })
+    })
     expect(messages.map((m) => m.text)).toEqual(['new'])
   })
 

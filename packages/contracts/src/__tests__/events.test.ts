@@ -5,6 +5,7 @@ import {
   RoundOpenedEventSchema,
   RoundUpdatedEventSchema,
   RoundClosedEventSchema,
+  RoundExtendedEventSchema,
   GameStateEventSchema,
   MoveConfirmedEventSchema,
   LeaderboardUpdatedEventSchema,
@@ -69,6 +70,12 @@ describe('WebSocket Events', () => {
     const parsed = RoundUpdatedEventSchema.parse(event)
     expect(parsed.candidates).toHaveLength(2)
     expect(parsed.totalVotes).toBe(13)
+  })
+
+  it('round.extended carries the new deadline', () => {
+    const event = { type: 'round.extended' as const, sessionId: validSessionId, roundId: validRoundId, closesAt: isoTime }
+    expect(RoundExtendedEventSchema.parse(event)).toEqual(event)
+    expect(() => RoundExtendedEventSchema.parse({ ...event, closesAt: 'soon' })).toThrow()
   })
 
   it('round.closed parses with selected move', () => {
@@ -186,7 +193,8 @@ describe('WSEvent discriminated union', () => {
   })
 
   it('all 7 event types are defined', () => {
-    expect(WS_EVENT_TYPES).toHaveLength(7)
+    expect(WS_EVENT_TYPES).toHaveLength(8)
+    expect(WS_EVENT_TYPES).toContain('round.extended')
     expect(WS_EVENT_TYPES).toContain('session.updated')
     expect(WS_EVENT_TYPES).toContain('round.opened')
     expect(WS_EVENT_TYPES).toContain('round.updated')

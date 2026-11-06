@@ -717,3 +717,50 @@ In `packages/game-core/src/ingestion/`:
 - There is no feedback to YouTube chat (the bot does not reply to viewers); acceptance is visible on the dashboard. Replying needs a write scope (`youtube.force-ssl`) and would cost API quota.
 - Ingestion state is per process; with several API workers each would poll the same chat. Same single-worker caveat as the game loop.
 - `totalVotes` in `round.updated` is the sum of `Vote` rows, which stays 0 until Democracy voting (Task 15) decides how audience support is counted; `submissionCount` is what changes now.
+
+---
+
+## Task 15: Democracy Mode Strategy
+
+### Steps Taken
+Semantics follow the design doc (section 3.2): proposing and voting are separate actions; one mutable vote per viewer per round; "no valid submissions: extend once by a short grace period, then pass/abort according to the session setting. Do not invent an illegal move."
+
+1. **`packages/modes/src/democracy.ts`**: `createDemocracyStrategy({ tieBreak, random })`: the candidate with the most votes wins. Ties (including "nobody voted") go to the tie-break: `RANDOM` (uniform among the tied leaders, injectable random source) or `DETERMINISTIC` (more viewers proposed it, then proposed first). The reason string records what happened (`most votes (3 of 5 votes)`, `tied at 1 vote between 2 moves; chosen at random`). `createStrategy(mode, settings)` returns Democracy for `DEMOCRACY` and null for modes not built yet.
+2. **Vote commands in the parser** (`ChatCommandParser`, now returning `ParsedSubmission` (`kind: 'MOVE'`), `ParsedVote` (`kind: 'VOTE'`) or `Rejection`): vote by candidate number (`vote 2`, `!vote 2`, `/v 2`, `#2`, `+2`, `!2`, or just `2`) or by move (`!vote e5`, `vote Nf6`). Votes share the message-id idempotency and the viewer's rate limit. `!vote banana` or `!vote 0` get a reason; "I vote 2 for sure" or a bare `0` are chatter.
+3. **`VoteService.castVote`** (`ingestion/voting.ts`): in the same per-round advisory lock as proposals: checks the round is open, in Democracy, not stale, message not repeated; resolves the target against the *aggregated* candidate list (same numbering the dashboard sees); one `Vote` per viewer per round. Outcomes: `VOTED`, `CHANGED` (with the previous move), `UNCHANGED`, or `NO_SUCH_CANDIDATE`, `VOTE_LOCKED` (when `allowVoteChanges` is off), `STALE`, `DUPLICATE`, `ROUND_CLOSED`, `NOT_VOTING`. Each vote message is also stored as a `ChatEvent` (`parsedType: VOTE`).
+4. **Proposing a move votes for it** (Democracy rounds only): the viewer's latest proposal is their vote if vote changes are allowed; otherwise only their first counts. `ACCEPTED` outcomes now carry `voted`.
+5. **Deadline and grace period in `GameManager`:** `settleDeadline(roundId, graceMs)` and `extendRound`. At the deadline, a round with no *audience* candidates (CrowdChess's own `bot:` fallback does not count) is extended once by the grace period (`round.extended` event, new timer); otherwise it is closed. The manager's own timer and the game loop both go through `settleDeadline`, so the extension can't be pre-empted by an automatic close. `openRound` takes `graceMs`.
+6. **Contracts:** new `round.extended` WebSocket event (`WS_EVENT_TYPES` now 8).
+7. **Game loop:** rounds use the session mode's strategy (`createStrategy(...)`, else the placeholder), honour `gracePeriodSeconds`, and apply `noVoteBehavior` after the grace period: **SKIP** → CrowdChess plays its own legal move (chess has no "pass"; the move is added as a `bot:fallback` candidate), **ABORT** → the session is aborted (the Lichess game is aborted or resigned). Without the chat attached nobody could have answered, so there is no grace period and the bot's move is immediate.
+8. **Ingestion:** vote commands are routed to `VoteService`; accepted votes and vote changes publish `round.updated` (candidates now show real `voteCount`; `totalVotes` is the sum).
+9. Tests and demo: 17 strategy tests (modes), vote parsing (+24 parser tests), 18 voting integration tests, 11 deadline/extension tests, 9 Democracy end-to-end tests with mock YouTube and mock Lichess; `pnpm --filter @crowdchess/game-core demo:democracy`.
+
+### CLI Commands Executed
+- `pnpm add -D fast-check@^4.0.0` in `packages/modes`
+- `pnpm exec vitest run` in modes, game-core, api (many times)
+- mutation checks (below); a CPU-contention reproduction loop
+- `pnpm --filter @crowdchess/game-core demo:democracy`
+- `pnpm turbo run build test --force` (three times in a row at the end)
+
+### What Was Verified
+- **Strategy:** highest vote wins regardless of order or how many viewers proposed the move; RANDOM draws uniformly among tied leaders only (checked over 200 draws and with fixed draws), DETERMINISTIC is stable and never touches the random source; all-zero votes is a tie; properties over random tallies (winner always has the maximum votes; a unique leader always wins).
+- **Voting:** proposals vote; latest proposal moves the vote; changes are refused when disabled (a first vote is still allowed); number and move targets; `UNCHANGED`; a move proposed by several viewers is one candidate and tallies sum; out-of-range numbers and non-candidates are refused; duplicates, old messages, closed rounds, moved-on positions and non-voting modes are refused; and **one vote per viewer holds under concurrency** (24 simultaneous votes by one viewer, and proposals interleaved with votes).
+- **Deadlines:** no change before the deadline; a round with audience moves closes; an unanswered round extends once, announces it, re-arms its timer; a move arriving during the extension is kept; the second deadline closes; bot candidates don't count; 8 concurrent settlers extend exactly once and none closes the extended round.
+- **End to end (mock YouTube + mock Lichess):** with `e5` proposed first but `Nf6` backed by more viewers, `Nf6` is played, with reason `most votes (3 of 5 votes)`; vote changes flip the winner and the final dashboard tally shows `e5: 0, Nf6: 3`; DETERMINISTIC and RANDOM ties are reported in the stored reason; an unanswered round announces `round.extended`, uses a late answer if one arrives, otherwise SKIP plays the bot's own move and ABORT ends the session and aborts the Lichess game with no move.
+- **Mutation checks:** ignoring the mode's strategy fails the four vote and tie end-to-end tests; zeroing the grace period fails the two extension tests; removing the "someone else extended it" guard fails the concurrency test.
+- Demo: proposals and votes with changes (`e5 = 4 | Nf6 = 0` after two switches, then `e5 = 3 | Nf6 = 1`), `SELECTED e5 — most votes (3 of 4 votes)`; DETERMINISTIC and RANDOM ties; unanswered round: `EXTENDED`, then `CLOSED`, `NO_CANDIDATES`.
+- Full `turbo build test --force` passes three times in a row (modes 17, contracts 41, game-core 343, api 123).
+
+### Debugging Notes
+- **Real bug found by the concurrency test:** when several callers settled a deadline together, the ones that lost the extension race went on to *close* the round that had just been extended. They now re-read and stand down.
+- A manager test fired the round timer by hand long before the deadline; a "deadline not reached yet" check I had added made that a no-op. Rather than weaken the check for everyone, the timer's own callback is trusted (a real timer can also fire a millisecond early against `Date.now()`), while the game loop's calls still check the clock.
+- My first deterministic tie-break sorted alphabetically, contradicting its own documented rule ("proposed first"); fixed to rely on stable ordering.
+- Two parser test expectations were wrong rather than the code (`2` is a vote, so "a bare number is not a move" contradicted itself; after 1.e4 square e2 is empty so the reason is `NO_PIECE`).
+- **Two failures that appeared only in the full parallel run, both test bugs:** (a) a Task 11 chat test added its "new" message 5 ms after starting, which on a loaded machine could land before the first poll and be treated as pre-existing; it now waits for the first poll; (b) a Task 14 test counted a viewer's candidates across the whole test schema, so rows left by other test files (the new Democracy tests reuse the same viewer ids) inflated the count to 7; it now counts within the round. Neither reproduced in isolation, which is why the full suite was run repeatedly.
+
+### Learnings
+- **SKIP means "CrowdChess plays its own legal move", because a chess game cannot skip a turn.** The design doc says "pass/abort"; if a different meaning of SKIP is wanted (e.g. offering a draw, or resigning), it is a one-place change in `ensureCandidate`.
+- A viewer can hold only one vote but may have proposed up to `maxMovesPerViewer` moves; the proposals only widen the choices, the vote is what counts.
+- Candidate numbers (`vote 2`) follow the order moves were first proposed, the same order `round.updated` uses; the dashboard (Task 18) must display them with those numbers.
+- `Round.resultJson` now also holds `{extended: true}` while a round is open and the selection reason after it closes; anything reading it must tolerate both.
+- `gracePeriodSeconds` and `noVoteBehavior` are finally in use; `allowVoteChanges` and `tieBreak` are used too.

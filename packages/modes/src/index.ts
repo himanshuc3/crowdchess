@@ -3,3 +3,4 @@
 // Each implements the GameModeStrategy interface.
 
 export * from './strategy.js'
+export * from './democracy.js'

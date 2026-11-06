@@ -44,6 +44,7 @@ function sub(uci: string, viewerId = 'v1', overrides: Partial<ParsedSubmission> 
   const san = uci // the pipeline stores whatever SAN it is given; tests use the real parser where SAN matters
   return {
     ok: true,
+    kind: 'MOVE',
     messageId: `msg-${++seq}`,
     viewerId,
     viewerDisplayName: `Name-${viewerId}`,
@@ -75,7 +76,7 @@ describe('processSubmission: accepting', () => {
     const { round } = await openRound()
     const parser = new ChatCommandParser()
     const parsed = parser.parse({ messageId: 'yt-1', viewerId: 'UCa', viewerDisplayName: 'Alice', text: '!move Nf6', publishedAt: new Date(Date.now() + 1000) }, { fen: AFTER_E4 })
-    if (!parsed.ok) throw new Error('parse failed')
+    if (!parsed.ok || parsed.kind !== 'MOVE') throw new Error('parse failed')
     expect(await pipeline.processSubmission(parsed, round.id)).toMatchObject({ result: 'ACCEPTED', canonicalUci: 'g8f6', san: 'Nf6' })
   })
 

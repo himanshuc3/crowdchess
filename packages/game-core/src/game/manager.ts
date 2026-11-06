@@ -2,6 +2,7 @@ import type {
   BotColor,
   GameMode,
   RoundClosedEvent,
+  RoundExtendedEvent,
   RoundOpenedEvent,
   RoundStatus,
 } from '@crowdchess/contracts'
@@ -17,7 +18,10 @@ export const DEFAULT_ROUND_DURATION_MS = 30_000
 /** Rounds in these statuses still need attention; at most one exists per game. */
 export const ACTIVE_ROUND_STATUSES: readonly RoundStatus[] = ['OPEN', 'CLOSED', 'SUBMITTING']
 
-export type GameManagerEvent = RoundOpenedEvent | RoundClosedEvent
+/** Viewer ids starting with this belong to CrowdChess itself (fallback moves), not to the audience. */
+export const BOT_VIEWER_PREFIX = 'bot:'
+
+export type GameManagerEvent = RoundOpenedEvent | RoundClosedEvent | RoundExtendedEvent
 export type GameManagerListener = (event: GameManagerEvent) => void
 
 export class GameNotFoundError extends Error {
@@ -78,7 +82,18 @@ export interface OpenRoundOptions {
   /** Defaults to the session's mode. */
   mode?: GameMode
   durationMs?: number
+  /**
+   * Extra time given once, at the deadline, if the audience has put no move forward. 0 (the
+   * default) closes the round at the deadline regardless.
+   */
+  graceMs?: number
 }
+
+export type SettleDeadlineResult =
+  | { action: 'EXTENDED'; round: Round }
+  | { action: 'CLOSED'; round: Round }
+  /** The round was already past OPEN, or its deadline is still ahead. */
+  | { action: 'NONE'; round: Round }
 
 export interface OpenRoundResult {
   round: Round
@@ -192,12 +207,7 @@ export class GameManager {
       throw err
     }
 
-    await this.timer.start(round.id, closesAt, () => {
-      this.closeRound(round.id).catch(() => {
-        // The timer has no caller to report to; the round stays OPEN and the next
-        // syncPosition or an explicit closeRound will resolve it.
-      })
-    })
+    await this.armTimer(round.id, closesAt, options.graceMs ?? 0)
     this.emit({
       type: 'round.opened',
       sessionId: game.session.id,
@@ -310,6 +320,67 @@ export class GameManager {
       san,
       fen: game.currentFen,
     }
+  }
+
+  /**
+   * Called when a round's deadline arrives (by the round's timer, or by the game loop after a
+   * restart). If the audience has put no move forward and a grace period is configured, the round
+   * is extended once; otherwise it is closed. Does nothing if the deadline has not arrived or the
+   * round is no longer open, so any number of callers may race.
+   */
+  async settleDeadline(roundId: string, graceMs = 0, timerFired = false): Promise<SettleDeadlineResult> {
+    const round = await this.getRound(roundId)
+    // A timer that has fired is the deadline, even if the clock disagrees by a millisecond.
+    const early = !timerFired && round.closesAt !== null && round.closesAt.getTime() > this.now().getTime()
+    if (round.status !== 'OPEN' || early) {
+      return { action: 'NONE', round }
+    }
+    if (graceMs > 0 && !wasExtended(round) && (await this.audienceCandidateCount(roundId)) === 0) {
+      const extended = await this.extendRound(roundId, graceMs)
+      if (extended) return { action: 'EXTENDED', round: extended }
+      // Someone else got there first. If they extended it, the new deadline is still ahead: leave it be.
+      const fresh = await this.getRound(roundId)
+      if (fresh.status !== 'OPEN' || (fresh.closesAt && fresh.closesAt.getTime() > this.now().getTime())) {
+        return { action: 'NONE', round: fresh }
+      }
+    }
+    return { action: 'CLOSED', round: await this.closeRound(roundId) }
+  }
+
+  /**
+   * Gives an OPEN round `byMs` more time, once. Returns null if it was already extended, is no
+   * longer open, or another caller changed it first.
+   */
+  async extendRound(roundId: string, byMs: number): Promise<Round | null> {
+    const round = await this.getRound(roundId)
+    if (round.status !== 'OPEN' || wasExtended(round)) return null
+    const closesAt = new Date(Math.max(this.now().getTime(), round.closesAt?.getTime() ?? 0) + byMs)
+    const updated = await this.prisma.round.updateMany({
+      // Matching the old deadline means only one of several simultaneous extenders can win.
+      where: { id: roundId, status: 'OPEN', closesAt: round.closesAt },
+      data: { closesAt, resultJson: { extended: true, extendedByMs: byMs } },
+    })
+    if (updated.count !== 1) return null
+    await this.armTimer(roundId, closesAt, 0) // the grace period is not extended again
+    const extended = await this.getRound(roundId)
+    const game = await this.prisma.game.findUnique({ where: { id: extended.gameId }, select: { sessionId: true } })
+    if (game) this.emit({ type: 'round.extended', sessionId: game.sessionId, roundId, closesAt: closesAt.toISOString() })
+    return extended
+  }
+
+  private async audienceCandidateCount(roundId: string): Promise<number> {
+    return this.prisma.moveCandidate.count({
+      where: { roundId, valid: true, NOT: { viewerId: { startsWith: BOT_VIEWER_PREFIX } } },
+    })
+  }
+
+  private armTimer(roundId: string, closesAt: Date, graceMs: number): Promise<void> {
+    return this.timer.start(roundId, closesAt, () => {
+      this.settleDeadline(roundId, graceMs, true).catch(() => {
+        // The timer has no caller to report to; the round stays OPEN and the next
+        // syncPosition or an explicit closeRound will resolve it.
+      })
+    })
   }
 
   /** SUBMITTING → CONFIRMED. Idempotent for a round that is already CONFIRMED. */
@@ -445,6 +516,11 @@ export class GameManager {
       }
     }
   }
+}
+
+function wasExtended(round: Round): boolean {
+  const json = round.resultJson
+  return !!json && typeof json === 'object' && !Array.isArray(json) && json.extended === true
 }
 
 function readFenBefore(round: Round): string | null {

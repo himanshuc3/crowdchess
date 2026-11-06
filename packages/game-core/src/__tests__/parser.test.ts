@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import fc from 'fast-check'
 import { applyMove, getLegalMoves } from '@crowdchess/chess'
 import { SubmissionResultSchema } from '@crowdchess/contracts'
-import { ChatCommandParser, SlidingWindowRateLimiter, toSubmissionResult, type ParseResult, type Rejection } from '../index.js'
+import { ChatCommandParser, SlidingWindowRateLimiter, toSubmissionResult, type ParsedSubmission, type ParsedVote, type ParseResult, type Rejection } from '../index.js'
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
 const AFTER_E4 = applyMove(START, 'e2e4') // black to move
@@ -20,8 +20,17 @@ const msg = (text: string, viewerId = 'viewer1') => ({
 function parse(text: string, fen = START, parser = new ChatCommandParser(OPEN), viewerId = 'viewer1'): ParseResult {
   return parser.parse(msg(text, viewerId), { fen })
 }
-const accepted = (r: ParseResult) => (r.ok ? r : (() => { throw new Error(`rejected: ${r.reason} ${r.message}`) })())
-const rejected = (r: ParseResult): Rejection => (r.ok ? (() => { throw new Error(`accepted ${r.canonicalUci}`) })() : r)
+const accepted = (r: ParseResult): ParsedSubmission => {
+  if (!r.ok) throw new Error(`rejected: ${r.reason} ${r.message}`)
+  if (r.kind !== 'MOVE') throw new Error(`parsed as a ${r.kind}, not a move`)
+  return r
+}
+const voted = (r: ParseResult): ParsedVote => {
+  if (!r.ok) throw new Error(`rejected: ${r.reason} ${r.message}`)
+  if (r.kind !== 'VOTE') throw new Error(`parsed as a ${r.kind}, not a vote`)
+  return r
+}
+const rejected = (r: ParseResult): Rejection => (r.ok ? (() => { throw new Error(`accepted as ${r.kind}`) })() : r)
 
 describe('accepted formats', () => {
   it.each([
@@ -152,6 +161,71 @@ describe('real attempts that fail get a reason', () => {
     ].map((r) => toSubmissionResult(rejected(r)))
     expect(results).toEqual(['REJECTED_ILLEGAL', 'REJECTED_MALFORMED', 'REJECTED_MALFORMED'])
     for (const r of results) SubmissionResultSchema.parse(r)
+  })
+})
+
+describe('votes', () => {
+  it.each([
+    ['vote 2', 2],
+    ['!vote 2', 2],
+    ['/vote 2', 2],
+    ['!v 3', 3],
+    ['/v 1', 1],
+    ['vote: 4', 4],
+    ['vote #2', 2],
+    ['#2', 2],
+    ['+3', 3],
+    ['!2', 2],
+    ['2', 2],
+    ['  12 ', 12],
+    ['VOTE 2', 2],
+    ['２', 2],
+  ])('%j votes for candidate %i', (text, index) => {
+    expect(voted(parse(text, AFTER_E4)).target).toEqual({ type: 'index', index })
+  })
+
+  it.each([
+    ['vote e5', 'e7e5', 'e5'],
+    ['!vote Nf6', 'g8f6', 'Nf6'],
+    ['/v c7c5', 'c7c5', 'c5'],
+    ['!vote nf6', 'g8f6', 'Nf6'],
+    ['vote: d5.', 'd7d5', 'd5'],
+  ])('%j votes for the move %s', (text, uci, san) => {
+    expect(voted(parse(text, AFTER_E4)).target).toEqual({ type: 'move', canonicalUci: uci, san })
+  })
+
+  it('a vote carries the viewer, the message and the original text', () => {
+    const m = msg('!vote 2', 'UCvoter')
+    const v = voted(new ChatCommandParser(OPEN).parse(m, { fen: AFTER_E4 }))
+    expect(v).toMatchObject({ viewerId: 'UCvoter', messageId: m.messageId, rawText: '!vote 2', viewerDisplayName: 'Viewer' })
+  })
+
+  it('moves are still moves (e4, e2e4 are not votes) and a bare number is a vote, not a move', () => {
+    expect(accepted(parse('e4')).canonicalUci).toBe('e2e4')
+    expect(accepted(parse('e2e4')).notation).toBe('uci')
+    expect(voted(parse('2')).target).toEqual({ type: 'index', index: 2 })
+  })
+
+  it('voting for a move that is not legal, or for something that is not a move, gets a reason', () => {
+    expect(rejected(parse('!vote a2a3', AFTER_E4))).toMatchObject({ reason: 'WRONG_SIDE', ignorable: false })
+    expect(rejected(parse('!vote banana', AFTER_E4))).toMatchObject({ reason: 'MALFORMED', ignorable: false })
+    expect(rejected(parse('!vote 0', AFTER_E4))).toMatchObject({ reason: 'MALFORMED', ignorable: false })
+  })
+
+  it('a bare 0 or lone punctuation is chatter, and "vote" in a sentence is chatter', () => {
+    for (const text of ['0', '00', 'I vote 2 for sure', 'vote for me', 'votes: 2 to 1', '!vote', 'vote']) {
+      expect(rejected(parse(text, AFTER_E4)).ignorable, text).toBe(true)
+    }
+  })
+
+  it('votes are idempotent by message id and count against the viewer’s rate limit', () => {
+    let now = 0
+    const parser = new ChatCommandParser({ rateLimit: { maxEvents: 2, windowMs: 10_000 }, now: () => now })
+    const m = { ...msg('2'), messageId: 'v1' }
+    expect(parser.parse(m, { fen: AFTER_E4 }).ok).toBe(true)
+    expect(rejected(parser.parse(m, { fen: AFTER_E4 })).reason).toBe('DUPLICATE_MESSAGE')
+    expect(parser.parse(msg('3'), { fen: AFTER_E4 }).ok).toBe(true)
+    expect(rejected(parser.parse(msg('1'), { fen: AFTER_E4 })).reason).toBe('RATE_LIMITED')
   })
 })
 
@@ -295,11 +369,11 @@ describe('properties', () => {
     fc.assert(
       fc.property(attempt, fc.constantFrom(START, AFTER_E4), (text, fen) => {
         const r = noLimit().parse(msg(text), { fen })
-        if (r.ok) {
+        if (r.ok && r.kind === 'MOVE') {
           expect(getLegalMoves(fen)).toContain(r.canonicalUci)
           // re-parsing the SAN gives the same move
           const again = noLimit().parse(msg(r.san), { fen })
-          expect(again.ok && again.canonicalUci).toBe(r.canonicalUci)
+          expect(again.ok && again.kind === 'MOVE' && again.canonicalUci).toBe(r.canonicalUci)
         }
       }),
       { numRuns: 1000 },

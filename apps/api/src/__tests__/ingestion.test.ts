@@ -80,7 +80,7 @@ async function createSession(s: Streamer, overrides: { youtubeBroadcastId?: stri
   const body = {
     mode: 'DEMOCRACY',
     ...(overrides.youtubeBroadcastId === null ? {} : { youtubeBroadcastId: overrides.youtubeBroadcastId ?? 'live1' }),
-    settings: { streamerLichessUsername: 'streamer', votingDurationSeconds: 1, ...overrides.settings },
+    settings: { streamerLichessUsername: 'streamer', votingDurationSeconds: 1, gracePeriodSeconds: 1, ...overrides.settings },
   }
   const res = await request(s.app.url).post('/api/sessions').set(s.auth).send(body).expect(201)
   return res.body.session.id as string
@@ -295,7 +295,7 @@ describe('ingestion lifecycle', () => {
   it('recovers when YouTube drops the connection: reopens the stream and keeps accepting submissions', async () => {
     const s = await signIn(await startApp())
     const sessionId = await createSession(s, { settings: { votingDurationSeconds: 3 } })
-    await reachAudienceRound(s, sessionId)
+    const round = await reachAudienceRound(s, sessionId)
 
     // Enough failures to make the stream give up twice (2 retries each), forcing reconnects.
     youtube.failNext(6, 503, { path: /liveChat/ })
@@ -303,7 +303,7 @@ describe('ingestion lifecycle', () => {
     say('e5', 'UCalice')
 
     await vi.waitFor(async () => {
-      expect(await prisma(s).moveCandidate.count({ where: { viewerId: 'UCalice' } })).toBe(1)
+      expect(await prisma(s).moveCandidate.count({ where: { roundId: round.id, viewerId: 'UCalice' } })).toBe(1)
     }, { timeout: 3000 })
     expect(s.app.app.get(ChatIngestionService).isActive(sessionId)).toBe(true)
   })
