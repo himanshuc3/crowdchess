@@ -37,6 +37,8 @@ import { PrismaService } from '../src/prisma/prisma.service.js'
 const API_PORT = Number(process.env.E2E_API_PORT ?? 3301)
 const CONTROL_PORT = Number(process.env.E2E_CONTROL_PORT ?? 3302)
 const WEB_PORT = Number(process.env.E2E_WEB_PORT ?? 3300)
+// In Docker the harness listens on all interfaces (E2E_BIND=0.0.0.0) so the web container and the host can reach it.
+const BIND = process.env.E2E_BIND ?? '127.0.0.1'
 const SCHEMA = 'e2e'
 
 const baseUrl = process.env.DATABASE_URL ?? 'postgresql://crowdchess:crowdchess@localhost:5432/crowdchess'
@@ -95,7 +97,7 @@ const app = await createApp({
     ingestion: { stream: { minIntervalMs: 100, maxConsecutiveFailures: 2, backoff: { baseMs: 20, maxMs: 50 } }, maxRestarts: 2, restartBackoffMs: 100, publishIntervalMs: 100 },
   },
 })
-await app.listen(API_PORT, '127.0.0.1')
+await app.listen(API_PORT, BIND)
 const db = app.get(PrismaService)
 const redis = createRedis(redisUrl)
 
@@ -213,7 +215,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
 }
 
 const control = createServer((req, res) => void handle(req, res))
-await new Promise<void>((resolve) => control.listen(CONTROL_PORT, '127.0.0.1', resolve))
+await new Promise<void>((resolve) => control.listen(CONTROL_PORT, BIND, resolve))
 console.log(`[e2e] API http://127.0.0.1:${API_PORT} | control http://127.0.0.1:${CONTROL_PORT} | web expected on http://localhost:${WEB_PORT}`)
 
 const shutdown = async () => {

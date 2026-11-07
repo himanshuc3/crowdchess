@@ -1,10 +1,20 @@
-# Local development services: PostgreSQL 16 and Redis 7.
-# Start:  docker compose up -d        (from the repo root, via ../../docker-compose.yml)
-# Status: docker compose ps           (both should show "healthy")
-# Stop:   docker compose down         (add -v to also delete the data volumes)
+# CrowdChess stack. Run from the repo root (../../docker-compose.yml includes this file).
 #
-# Ports are bound to 127.0.0.1 only, so the services are not reachable from other machines.
-# Credentials match DATABASE_URL and REDIS_URL in .env.example.
+#   docker compose up -d postgres redis   just the backing services, for `pnpm dev`
+#   docker compose up -d --build          the whole stack: postgres, redis, api, web
+#                                         dashboard http://localhost:3000   API http://localhost:3001
+#   docker compose ps                     everything should become "healthy"
+#   docker compose down                   stop (add -v to also delete the data volumes)
+#
+#   docker compose --profile e2e up -d --build e2e-harness web-e2e
+#                                         the browser-test stack: the API with mock Lichess and mock YouTube
+#                                         (see "Testing in Docker" in the README)
+#
+# Settings come from .env in the repo root (copy .env.example). Ports are bound to 127.0.0.1 only.
+# Inside the compose network the services reach each other by name (postgres, redis, api).
+#
+# CROWDCHESS_ENV defaults to "development", which enables the development sign-in: real streamer
+# sign-in is not built yet, so with "production" nobody could log in.
 
 name: crowdchess
 
@@ -17,7 +27,7 @@ services:
       POSTGRES_PASSWORD: crowdchess
       POSTGRES_DB: crowdchess
     ports:
-      - '127.0.0.1:5432:5432'
+      - '127.0.0.1:${POSTGRES_PORT:-5432}:5432'
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -42,6 +52,89 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    networks:
+      - crowdchess
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment: &api-env
+      NODE_ENV: ${CROWDCHESS_ENV:-development}
+      PORT: 3001
+      DATABASE_URL: postgresql://crowdchess:crowdchess@postgres:5432/crowdchess
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      LICHESS_BOT_TOKEN: ${LICHESS_BOT_TOKEN:-}
+      LICHESS_BASE_URL: ${LICHESS_BASE_URL:-}
+      YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}
+      YOUTUBE_CLIENT_SECRET: ${YOUTUBE_CLIENT_SECRET:-}
+      YOUTUBE_REDIRECT_URI: ${YOUTUBE_REDIRECT_URI:-http://localhost:3000/oauth/youtube}
+    ports:
+      - '127.0.0.1:3001:3001'
+    networks:
+      - crowdchess
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    restart: unless-stopped
+    depends_on:
+      api: { condition: service_healthy }
+    environment:
+      API_UPSTREAM: api:3001
+    ports:
+      - '127.0.0.1:3000:80'
+    networks:
+      - crowdchess
+
+  # ── Browser-test stack (profile "e2e") ──
+  # The API wired to mock Lichess and mock YouTube, with a control server the tests drive.
+  # It uses its own database schema ("e2e") and Redis database 5, so it never touches real data.
+  e2e-harness:
+    profiles: [e2e]
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgresql://crowdchess:crowdchess@postgres:5432/crowdchess
+      E2E_REDIS_URL: redis://redis:6379/5
+      E2E_BIND: 0.0.0.0
+    entrypoint: []
+    command: ['node', '--import', '@swc-node/register/esm-register', 'scripts/e2e-harness.ts']
+    working_dir: /app/apps/api
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3302/control/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    ports:
+      - '127.0.0.1:3302:3302'
+    networks:
+      - crowdchess
+
+  web-e2e:
+    profiles: [e2e]
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    depends_on:
+      e2e-harness: { condition: service_healthy }
+    environment:
+      API_UPSTREAM: e2e-harness:3301
+    ports:
+      - '127.0.0.1:3300:80'
     networks:
       - crowdchess
 

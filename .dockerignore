@@ -1,0 +1,14 @@
+**/node_modules
+**/dist
+**/.turbo
+.git
+.claude
+.kiro
+.agents
+**/test-results
+**/playwright-report
+.env
+.env.*
+!.env.example
+*.log
+packages/database/src/generated

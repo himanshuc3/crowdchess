@@ -1,0 +1,30 @@
+# CrowdChess dashboard. Build:  docker build -f Dockerfile.web -t crowdchess-web .
+# Vite builds the static app; nginx serves it and proxies /api and /ws to the API, so the browser
+# sees a single origin (the session cookie then works for REST and WebSocket alike).
+FROM node:22-slim AS build
+RUN npm install -g pnpm@12.16.1
+WORKDIR /app
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json turbo.json tsconfig.json ./
+COPY apps/web/package.json apps/web/
+COPY packages/chess/package.json packages/chess/
+COPY packages/contracts/package.json packages/contracts/
+COPY packages/modes/package.json packages/modes/
+RUN pnpm install --frozen-lockfile --filter @crowdchess/web...
+COPY apps/web apps/web
+COPY packages/chess packages/chess
+COPY packages/contracts packages/contracts
+COPY packages/modes packages/modes
+# Real streamer sign-in is not built yet, so the image shows the development sign-in button by default.
+# The API refuses it when NODE_ENV=production. Build with --build-arg VITE_DEV_LOGIN=false to hide it.
+ARG VITE_DEV_LOGIN=true
+ENV VITE_DEV_LOGIN=$VITE_DEV_LOGIN
+RUN pnpm --filter @crowdchess/web build
+
+FROM nginx:1.27-alpine AS runtime
+# The image's entrypoint fills ${API_UPSTREAM} into this template at start.
+ENV API_UPSTREAM=api:3001
+COPY infra/docker/security-headers.conf /etc/nginx/snippets/security-headers.conf
+COPY infra/docker/nginx.conf.template /etc/nginx/templates/default.conf.template
+COPY --from=build /app/apps/web/dist /usr/share/nginx/html
+EXPOSE 80
+HEALTHCHECK --interval=10s --timeout=3s --retries=6 CMD wget -qO- http://127.0.0.1/healthz || exit 1

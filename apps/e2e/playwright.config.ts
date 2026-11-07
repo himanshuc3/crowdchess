@@ -21,7 +21,7 @@ export default defineConfig({
   retries: 0,
   reporter: [['list']],
   use: {
-    baseURL: `http://localhost:${WEB_PORT}`,
+    baseURL: process.env.E2E_BASE_URL ?? `http://localhost:${WEB_PORT}`,
     channel: 'chrome',
     headless: true,
     trace: 'retain-on-failure',
@@ -30,20 +30,23 @@ export default defineConfig({
     // `pnpm e2e:demo` slows every browser action so a person can follow the game.
     launchOptions: { slowMo: Number(process.env.PW_SLOWMO ?? 0) },
   },
-  webServer: [
-    {
-      command: 'pnpm --filter @crowdchess/api e2e:harness',
-      url: `http://127.0.0.1:${CONTROL_PORT}/control/health`,
-      timeout: 120_000,
-      reuseExistingServer: !process.env.CI,
-      env: { E2E_API_PORT: String(API_PORT), E2E_CONTROL_PORT: String(CONTROL_PORT), E2E_WEB_PORT: String(WEB_PORT) },
-    },
-    {
-      command: `pnpm --filter @crowdchess/web exec vite --port ${WEB_PORT} --strictPort --host localhost`,
-      url: `http://localhost:${WEB_PORT}`,
-      timeout: 120_000,
-      reuseExistingServer: !process.env.CI,
-      env: { VITE_API_TARGET: `http://127.0.0.1:${API_PORT}` },
-    },
-  ],
+  // E2E_EXTERNAL=1: the stack is already running (docker compose --profile e2e), so start nothing.
+  webServer: process.env.E2E_EXTERNAL
+    ? []
+    : [
+        {
+          command: 'pnpm --filter @crowdchess/api e2e:harness',
+          url: `http://127.0.0.1:${CONTROL_PORT}/control/health`,
+          timeout: 120_000,
+          reuseExistingServer: !process.env.CI,
+          env: { E2E_API_PORT: String(API_PORT), E2E_CONTROL_PORT: String(CONTROL_PORT), E2E_WEB_PORT: String(WEB_PORT) },
+        },
+        {
+          command: `pnpm --filter @crowdchess/web exec vite --port ${WEB_PORT} --strictPort --host localhost`,
+          url: `http://localhost:${WEB_PORT}`,
+          timeout: 120_000,
+          reuseExistingServer: !process.env.CI,
+          env: { VITE_API_TARGET: `http://127.0.0.1:${API_PORT}` },
+        },
+      ],
 })

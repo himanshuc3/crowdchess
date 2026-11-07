@@ -1182,3 +1182,39 @@ pnpm e2e                                    # browser suite, now also exercising
 ### Known gaps (honest list)
 - Real streamer sign-in (Google/OAuth identity) is still the development-only `dev-login`; everything above protects the routes once a real login issues the token.
 - WebSocket upgrade requests are not rate limited (they require a valid token); master-key rotation is supported by the `v1`/`v2` prefixes but there is no re-encryption job.
+
+---
+
+## Task 25: Deployment & Demo Polish
+
+### What was built
+- `Dockerfile.api` (stages `deps` → `build` → `runtime`): installs only the API's workspace closure, generates the Prisma client, **type-checks** (a type error fails the image), runs as the non-root `node` user. The workspace packages export TypeScript source, so the API starts through SWC's ESM loader (as `pnpm start` does) from `apps/api`. `infra/docker/api-entrypoint.sh` runs `prisma migrate deploy` first (idempotent, takes Prisma's lock, never prompts). HEALTHCHECK on `/api/health`.
+- `Dockerfile.web`: Vite build → nginx. `infra/docker/nginx.conf.template` serves the SPA (history fallback, hashed assets cached for a year, page `no-store`), proxies `/api` and `/ws` (upgrade headers) to `${API_UPSTREAM}`, `/healthz`. Security headers in `security-headers.conf`, included per location (nginx drops server-level `add_header` in any location that sets its own).
+- `infra/docker/docker-compose.yml` (included by the root `docker-compose.yml` with `project_directory: .`): `postgres`, `redis`, `api`, `web` with health-gated `depends_on`; profile `e2e` adds `e2e-harness` (API + mock Lichess + mock YouTube + control server on its own DB schema and Redis db 5) and `web-e2e` (same nginx image, port 3300). `POSTGRES_PORT` makes the published DB port configurable.
+- `E2E_EXTERNAL=1` / `E2E_BASE_URL` in `playwright.config.ts` to run the suite against already-running containers; `E2E_BIND` for the harness.
+- `README.md` (Docker run, env var table, demo guide, reliability/security summary), `docs/ACCEPTANCE.md` (every AC and every Appendix B step → the test that proves it), `.env.example` (`CORS_ORIGINS`, `POSTGRES_PORT`).
+
+### Verified
+```
+docker build -f Dockerfile.api -t crowdchess-api .            # ok
+POSTGRES_PORT=55432 docker compose up -d --build              # all four services healthy
+curl http://127.0.0.1:3000/{,healthz,api/health}              # nginx page, ok, {"status":"ok",postgres,redis}
+  sign-in + create session through the proxy with the cookie  # 201; same request with a foreign Origin -> 403
+  WebSocket via nginx with a bad token                        # closed 4401 (reached the API)
+docker compose --profile e2e up -d --build e2e-harness web-e2e
+E2E_EXTERNAL=1 pnpm e2e                                       # 11 passed (1.8m): all three modes + AC-10, through nginx + CSP
+pnpm turbo build test --force                                 # 22/22
+```
+
+### Debugging notes
+- `pnpm install` in the image: pnpm 12 refuses unapproved build scripts (`ERR_PNPM_IGNORED_BUILDS` for `@swc/core`) → added it to `pnpm-workspace.yaml` allow lists.
+- API container restart-looped with `Cannot find package '@swc-node/register'`: `--import` resolves from the working directory and the loader is a dependency of `apps/api`, not the root → start from `apps/api`.
+- `localhost:3000` returned Vite's dev page: a local dev server holds `[::1]:3000` while the container holds `127.0.0.1:3000`; check with `127.0.0.1`, not `localhost`.
+- nginx security headers were missing on the page (see above) → snippet included per location.
+- **All browser tests timed out in Docker**: the production build had no "Sign in (development)" button (it was `import.meta.env.DEV` only), so the containerised app could not be signed in to at all. Added `VITE_DEV_LOGIN` (build arg, default `true` in the image; the API still refuses dev sign-in when `NODE_ENV=production`).
+- `docker compose down` also removes the shared Redis container (volume kept); recreate with `docker compose up -d redis` before running unit tests.
+- The compose project reads the repo `.env`; a too-short `JWT_SECRET` there stops the API with "JWT_SECRET must be at least 32 characters" (a shell `JWT_SECRET=…` overrides it).
+
+### Known limits
+- No real streamer sign-in yet (development sign-in only); the stack runs `NODE_ENV=development` by default for that reason.
+- The API runs TypeScript through SWC rather than from compiled output (workspace packages export source), so the runtime image carries the whole install.

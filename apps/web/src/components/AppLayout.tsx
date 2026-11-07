@@ -36,7 +36,9 @@ export function AppLayout() {
               <Typography.Text>{me.data.displayName}</Typography.Text>
             </Space>
           ) : (
-            import.meta.env.DEV && (
+            // Real streamer sign-in is not built yet. The button shows in `vite dev`, and in a build made
+            // with VITE_DEV_LOGIN=true (the Docker image); the API only honours it outside production.
+            (import.meta.env.DEV || import.meta.env.VITE_DEV_LOGIN === 'true') && (
               <Button size="small" loading={login.isPending} onClick={() => login.mutate('Streamer')}>
                 Sign in (development)
               </Button>

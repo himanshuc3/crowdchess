@@ -1,0 +1,43 @@
+# CrowdChess API (NestJS). Build:  docker build -f Dockerfile.api -t crowdchess-api .
+#
+# Stages
+#   deps     install the workspace's dependencies (cached until a manifest changes)
+#   build    generate the Prisma client and type-check the API and everything it imports;
+#            a type error fails the image build
+#   runtime  the checked tree plus a non-root user. The workspace packages export TypeScript
+#            source, so the API starts through SWC's ESM loader (as `pnpm start` does) rather
+#            than from compiled output.
+FROM node:22-slim AS base
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN npm install -g pnpm@12.16.1
+WORKDIR /app
+
+FROM base AS deps
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json turbo.json tsconfig.json ./
+COPY apps/api/package.json apps/api/
+COPY apps/web/package.json apps/web/
+COPY apps/e2e/package.json apps/e2e/
+COPY packages/chess/package.json packages/chess/
+COPY packages/config/package.json packages/config/
+COPY packages/contracts/package.json packages/contracts/
+COPY packages/database/package.json packages/database/
+COPY packages/game-core/package.json packages/game-core/
+COPY packages/modes/package.json packages/modes/
+COPY packages/adapters/lichess/package.json packages/adapters/lichess/
+COPY packages/adapters/youtube/package.json packages/adapters/youtube/
+RUN pnpm install --frozen-lockfile --filter @crowdchess/api... --filter @crowdchess/database
+
+FROM deps AS build
+COPY . .
+RUN pnpm --filter @crowdchess/database db:generate \
+ && pnpm --filter @crowdchess/api build
+
+FROM base AS runtime
+ENV NODE_ENV=production
+COPY --from=build --chown=node:node /app /app
+USER node
+EXPOSE 3001
+HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=6 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3001)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+ENTRYPOINT ["sh", "/app/infra/docker/api-entrypoint.sh"]
+CMD ["node", "--import", "@swc-node/register/esm-register", "src/main.ts"]
