@@ -51,7 +51,11 @@ export function SessionCreate({ config, broadcast, onBack, onDone }: SessionCrea
         <Descriptions.Item label="Broadcast">{broadcast ? broadcast.title || broadcast.id : 'None: viewers cannot take part'}</Descriptions.Item>
         <Descriptions.Item label="Your Lichess account">{config.streamerLichessUsername}</Descriptions.Item>
         <Descriptions.Item label="Round length">{config.roundDurationSeconds} s (+{config.gracePeriodSeconds} s if nobody answers)</Descriptions.Item>
-        <Descriptions.Item label="Ties">{config.tieBreak === 'RANDOM' ? 'Picked at random' : 'The move proposed first'}</Descriptions.Item>
+        {config.mode === 'CHAOS' ? (
+          <Descriptions.Item label="Random pick">{config.chaosWeighting === 'WEIGHTED' ? 'Weighted by viewers (capped)' : 'Every move equally likely'}</Descriptions.Item>
+        ) : (
+          <Descriptions.Item label="Ties">{config.tieBreak === 'RANDOM' ? 'Picked at random' : 'The move proposed first'}</Descriptions.Item>
+        )}
         <Descriptions.Item label="If nobody proposes">{config.endIfNoProposals ? 'End the session' : 'The bot plays its own move'}</Descriptions.Item>
       </Descriptions>
 

@@ -320,6 +320,9 @@ importers:
       '@crowdchess/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@crowdchess/modes':
+        specifier: workspace:*
+        version: link:../../packages/modes
       '@tanstack/react-query':
         specifier: ^5.106.1
         version: 5.106.1(@types/react@19.3.0)(react@19.3.1)
@@ -536,6 +539,9 @@ importers:
       fast-check:
         specifier: ^4.10.2
         version: 4.10.2
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
       typescript:
         specifier: ^5.7.2
         version: 5.9.3

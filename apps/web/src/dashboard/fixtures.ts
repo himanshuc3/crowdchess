@@ -9,9 +9,9 @@ export const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0
 export const AFTER_E4 = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1'
 export const AFTER_E4_E5 = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2'
 
-export const SETTINGS = { roundDurationSeconds: 20, gracePeriodSeconds: 5, tieBreak: 'RANDOM', noProposalBehavior: 'SKIP', maxCandidatesPerRound: 50 } as const
+export const SETTINGS = { roundDurationSeconds: 20, gracePeriodSeconds: 5, tieBreak: 'RANDOM', chaosWeighting: 'UNIFORM', noProposalBehavior: 'SKIP', maxCandidatesPerRound: 50 } as const
 
-export function sessionResponse(over: { status?: string; mode?: string; game?: GetSessionResponse['game']; round?: GetSessionResponse['round']; leaderboard?: GetSessionResponse['leaderboard'] } = {}): GetSessionResponse {
+export function sessionResponse(over: { status?: string; mode?: string; settings?: { chaosWeighting?: 'UNIFORM' | 'WEIGHTED'; tieBreak?: 'RANDOM' | 'DETERMINISTIC' }; game?: GetSessionResponse['game']; round?: GetSessionResponse['round']; leaderboard?: GetSessionResponse['leaderboard'] } = {}): GetSessionResponse {
   return {
     session: {
       id: SESSION_ID,
@@ -19,7 +19,7 @@ export function sessionResponse(over: { status?: string; mode?: string; game?: G
       youtubeBroadcastId: 'live1',
       mode: (over.mode ?? 'DEMOCRACY') as 'DEMOCRACY',
       status: over.status ?? 'STREAMER_TURN',
-      settings: SETTINGS,
+      settings: { ...SETTINGS, ...over.settings },
       createdAt: '2026-11-07T10:00:00.000Z',
       endedAt: null,
     },

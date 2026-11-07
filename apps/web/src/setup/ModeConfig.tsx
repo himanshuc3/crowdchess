@@ -1,5 +1,6 @@
 import { Alert, Button, Form, Input, InputNumber, Radio, Space, Switch, Typography } from 'antd'
-import { buildCreateRequest, limits, LICHESS_USERNAME, MODES, type ModeConfigValues } from './config'
+import { useRef } from 'react'
+import { buildCreateRequest, defaultRoundSeconds, limits, LICHESS_USERNAME, MODES, type ModeConfigValues } from './config'
 
 export interface ModeConfigProps {
   initial: ModeConfigValues
@@ -10,6 +11,8 @@ export interface ModeConfigProps {
 /** Step 3: how viewers play. */
 export function ModeConfig({ initial, onBack, onSubmit }: ModeConfigProps) {
   const [form] = Form.useForm<ModeConfigValues>()
+  const mode = Form.useWatch('mode', form) ?? initial.mode
+  const previousMode = useRef(initial.mode)
 
   return (
     <Form<ModeConfigValues>
@@ -17,6 +20,15 @@ export function ModeConfig({ initial, onBack, onSubmit }: ModeConfigProps) {
       layout="vertical"
       initialValues={initial}
       requiredMark={false}
+      onValuesChange={(changed) => {
+        // Changing mode moves the round length to that mode's usual one, unless the streamer already chose their own.
+        if (changed.mode && changed.mode !== previousMode.current) {
+          if (form.getFieldValue('roundDurationSeconds') === defaultRoundSeconds(previousMode.current)) {
+            form.setFieldValue('roundDurationSeconds', defaultRoundSeconds(changed.mode))
+          }
+          previousMode.current = changed.mode
+        }
+      }}
       onFinish={(values) => {
         try {
           buildCreateRequest(values, null) // the same check the server will make
@@ -78,12 +90,21 @@ export function ModeConfig({ initial, onBack, onSubmit }: ModeConfigProps) {
         </Form.Item>
       </Space>
 
-      <Form.Item name="tieBreak" label="If moves are tied">
-        <Radio.Group>
-          <Radio value="RANDOM">Pick one at random</Radio>
-          <Radio value="DETERMINISTIC">Pick the one proposed first</Radio>
-        </Radio.Group>
-      </Form.Item>
+      {mode === 'CHAOS' ? (
+        <Form.Item name="chaosWeighting" label="How the random pick works" extra="Either way, a viewer repeating a message adds nothing.">
+          <Radio.Group style={{ display: 'grid', gap: 4 }}>
+            <Radio value="UNIFORM">Every proposed move equally likely</Radio>
+            <Radio value="WEIGHTED">Moves with more viewers behind them are likelier (up to 3 viewers each)</Radio>
+          </Radio.Group>
+        </Form.Item>
+      ) : (
+        <Form.Item name="tieBreak" label="If moves are tied">
+          <Radio.Group>
+            <Radio value="RANDOM">Pick one at random</Radio>
+            <Radio value="DETERMINISTIC">Pick the one proposed first</Radio>
+          </Radio.Group>
+        </Form.Item>
+      )}
 
       <Form.Item name="endIfNoProposals" label="If nobody proposes a move, even after the extra time" valuePropName="checked">
         <Switch checkedChildren="End session" unCheckedChildren="Bot plays" aria-label="End the session if nobody proposes a move" />

@@ -2,10 +2,12 @@ import { CreateSessionRequestSchema, SessionSettingsSchema, type Broadcast, type
 
 /** What the "pick a mode" form edits. Plain values a form can hold; `buildCreateRequest` turns them into the API's shape. */
 export interface ModeConfigValues {
-  mode: 'DEMOCRACY' | 'BATTLE_ROYALE'
+  mode: 'DEMOCRACY' | 'BATTLE_ROYALE' | 'CHAOS'
   roundDurationSeconds: number
   gracePeriodSeconds: number
   tieBreak: 'RANDOM' | 'DETERMINISTIC'
+  /** Chaos only. */
+  chaosWeighting: 'UNIFORM' | 'WEIGHTED'
   /** True: end the session if nobody proposes a move. False: CrowdChess plays its own move. */
   endIfNoProposals: boolean
   maxCandidatesPerRound: number
@@ -19,10 +21,14 @@ export const defaultConfig: ModeConfigValues = {
   roundDurationSeconds: defaults.roundDurationSeconds,
   gracePeriodSeconds: defaults.gracePeriodSeconds,
   tieBreak: defaults.tieBreak,
+  chaosWeighting: defaults.chaosWeighting,
   endIfNoProposals: defaults.noProposalBehavior === 'ABORT',
   maxCandidatesPerRound: defaults.maxCandidatesPerRound,
   streamerLichessUsername: '',
 }
+
+/** Chaos is meant to be quick (10 to 15 seconds); the other modes give viewers longer. */
+export const defaultRoundSeconds = (mode: ModeConfigValues['mode']): number => (mode === 'CHAOS' ? 12 : 20)
 
 /** Limits the form enforces (the server accepts wider ones; these are what makes sense on a stream). */
 export const limits = {
@@ -46,6 +52,7 @@ export function buildCreateRequest(values: ModeConfigValues, broadcast: Pick<Bro
       roundDurationSeconds: values.roundDurationSeconds,
       gracePeriodSeconds: values.gracePeriodSeconds,
       tieBreak: values.tieBreak,
+      chaosWeighting: values.chaosWeighting,
       noProposalBehavior: values.endIfNoProposals ? 'ABORT' : 'SKIP',
       maxCandidatesPerRound: values.maxCandidatesPerRound,
       streamerLichessUsername: values.streamerLichessUsername.trim(),
@@ -56,5 +63,5 @@ export function buildCreateRequest(values: ModeConfigValues, broadcast: Pick<Bro
 export const MODES = [
   { value: 'DEMOCRACY', label: 'Democracy', description: 'Viewers propose moves; the move most viewers propose is played.', available: true },
   { value: 'BATTLE_ROYALE', label: 'Battle Royale', description: 'The same choice as Democracy, but viewers who propose the played move earn 10 points on a leaderboard.', available: true },
-  { value: 'CHAOS', label: 'Chaos', description: 'A random proposed move is played.', available: false },
+  { value: 'CHAOS', label: 'Chaos', description: 'One of the proposed moves is picked at random, in a quick round.', available: true },
 ] as const

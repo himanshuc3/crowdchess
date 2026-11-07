@@ -22,6 +22,13 @@ describe('initialState', () => {
   })
 })
 
+describe('selection settings', () => {
+  it('come from the session, so the dashboard can say how the move is chosen', () => {
+    expect(initialState(sessionResponse()).settings).toEqual({ chaosWeighting: 'UNIFORM', tieBreak: 'RANDOM' })
+    expect(initialState(sessionResponse({ mode: 'CHAOS', settings: { chaosWeighting: 'WEIGHTED' } })).settings.chaosWeighting).toBe('WEIGHTED')
+  })
+})
+
 describe('dashboardReducer', () => {
   const base = () => initialState(sessionResponse())
 

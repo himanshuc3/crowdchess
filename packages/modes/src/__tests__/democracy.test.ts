@@ -116,10 +116,10 @@ describe('Democracy: properties', () => {
 })
 
 describe('createStrategy', () => {
-  it('returns Democracy for DEMOCRACY and Battle Royale for BATTLE_ROYALE; Chaos is not built yet', () => {
+  it('returns the strategy for each mode', () => {
     expect(createStrategy('DEMOCRACY', { tieBreak: 'DETERMINISTIC' })?.mode).toBe('DEMOCRACY')
     expect(createStrategy('BATTLE_ROYALE', { tieBreak: 'RANDOM' })?.mode).toBe('BATTLE_ROYALE')
-    expect(createStrategy('CHAOS', { tieBreak: 'RANDOM' })).toBeNull()
+    expect(createStrategy('CHAOS', { tieBreak: 'RANDOM' })?.mode).toBe('CHAOS')
   })
 
   it('passes the tie-break setting through', () => {

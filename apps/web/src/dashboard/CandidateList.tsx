@@ -1,4 +1,5 @@
 import type { CandidateSummary } from '@crowdchess/contracts'
+import { chaosOdds } from '@crowdchess/modes'
 import { Empty, Progress, Table, Tag, Typography } from 'antd'
 import { palette } from '../theme/theme'
 
@@ -9,13 +10,15 @@ export interface CandidateListProps {
   chosenUci?: string | null
   /** Whether proposals are still being collected. */
   open: boolean
+  /** In Chaos nobody "leads": each move has a chance of being picked, shown instead of its support. */
+  chaos?: { weighting: 'UNIFORM' | 'WEIGHTED' } | null
 }
 
 /**
  * The moves viewers have proposed, numbered in the order they were first proposed, each with how
  * many viewers back it and its share of all backers. The move with the most support leads.
  */
-export function CandidateList({ candidates, totalSubmissions, chosenUci, open }: CandidateListProps) {
+export function CandidateList({ candidates, totalSubmissions, chosenUci, open, chaos = null }: CandidateListProps) {
   if (candidates.length === 0) {
     return (
       <Empty
@@ -26,6 +29,7 @@ export function CandidateList({ candidates, totalSubmissions, chosenUci, open }:
   }
   const top = Math.max(...candidates.map((c) => c.submissionCount))
   const leaders = candidates.filter((c) => c.submissionCount === top).length
+  const odds = chaos ? chaosOdds(candidates, chaos.weighting) : []
 
   return (
     <Table<CandidateSummary>
@@ -44,7 +48,7 @@ export function CandidateList({ candidates, totalSubmissions, chosenUci, open }:
               <Typography.Text strong>{san}</Typography.Text>{' '}
               {c.canonicalUci === chosenUci ? (
                 <Tag color="green">Chosen</Tag>
-              ) : chosenUci ? null : c.submissionCount === top ? (
+              ) : chosenUci || chaos ? null : c.submissionCount === top ? (
                 <Tag color={leaders > 1 ? 'gold' : 'green'}>{leaders > 1 ? 'Tied' : 'Leading'}</Tag>
               ) : null}
             </span>
@@ -52,9 +56,13 @@ export function CandidateList({ candidates, totalSubmissions, chosenUci, open }:
         },
         { title: 'Viewers', dataIndex: 'submissionCount', width: 80, align: 'right' },
         {
-          title: 'Support',
+          title: chaos ? 'Chance' : 'Support',
           width: 150,
-          render: (_, c) => {
+          render: (_, c, i) => {
+            if (chaos) {
+              const chance = Math.round(odds[i] * 100)
+              return <Progress percent={chance} size="small" strokeColor={palette.primary} aria-label={`${c.san}: ${chance}% chance of being picked`} />
+            }
             const share = totalSubmissions > 0 ? Math.round((c.submissionCount / totalSubmissions) * 100) : 0
             return <Progress percent={share} size="small" strokeColor={palette.primary} aria-label={`${c.san}: ${share}% of viewers`} />
           },

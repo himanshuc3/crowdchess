@@ -31,6 +31,16 @@ describe('SessionCreate', () => {
     expect(screen.getByText('Battle Royale')).toBeInTheDocument()
   })
 
+  it('describes the random pick in the summary of a Chaos session', () => {
+    stubApi({})
+    const first = renderWithProviders(<SessionCreate config={{ ...config, mode: 'CHAOS' }} broadcast={null} onBack={vi.fn()} onDone={vi.fn()} />)
+    expect(screen.getByText('Every move equally likely')).toBeInTheDocument()
+    expect(screen.queryByText('Ties')).toBeNull()
+    first.unmount()
+    renderWithProviders(<SessionCreate config={{ ...config, mode: 'CHAOS', chaosWeighting: 'WEIGHTED' }} broadcast={null} onBack={vi.fn()} onDone={vi.fn()} />)
+    expect(screen.getByText('Weighted by viewers (capped)')).toBeInTheDocument()
+  })
+
   it('says plainly when there is no broadcast', () => {
     stubApi({})
     renderWithProviders(<SessionCreate config={config} broadcast={null} onBack={vi.fn()} onDone={vi.fn()} />)
@@ -47,7 +57,7 @@ describe('SessionCreate', () => {
     expect(calls[0].body).toEqual({
       mode: 'DEMOCRACY',
       youtubeBroadcastId: 'live1',
-      settings: { roundDurationSeconds: 30, gracePeriodSeconds: 5, tieBreak: 'RANDOM', noProposalBehavior: 'ABORT', maxCandidatesPerRound: 50, streamerLichessUsername: 'magnus_c' },
+      settings: { roundDurationSeconds: 30, gracePeriodSeconds: 5, tieBreak: 'RANDOM', chaosWeighting: 'UNIFORM', noProposalBehavior: 'ABORT', maxCandidatesPerRound: 50, streamerLichessUsername: 'magnus_c' },
     })
   })
 

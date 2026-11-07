@@ -1053,3 +1053,39 @@ Not part of this task: steps 1-7 are Democracy. Battle Royale and Chaos are Task
 - Scores are by the viewer's YouTube channel id, so one person using several accounts can still collect several scores. Nothing in the platform can distinguish them; that is a limit of the design, not a bug.
 - Points are only paid after Lichess confirms the move, so a refused or void move pays nothing.
 - Battle Royale shares Democracy's selection rule; making it different later (for example weighting by streaks) only needs a different strategy and a different `scoreRound`.
+
+---
+
+## Task 22: Chaos Mode
+
+### Steps Taken
+1. **`packages/modes/src/chaos.ts`:** `createChaosStrategy({ weighting, cap, random })` picks one proposed move at random. **UNIFORM** (default): every different move has the same chance, however many viewers proposed it. **WEIGHTED:** a move's share equals its backers, capped at `CHAOS_WEIGHT_CAP = 3`. Candidates are already one per distinct legal move and each viewer backs one move at a time, so a viewer repeating a message adds nothing. The recorded reason says what happened (`picked at random from 3 moves; every move equally likely; this one had a 33% chance`). `chaosOdds()` gives each move's probability (the dashboard shows these). `describeSelectionRule()` gives the rule's label and explanation for every mode.
+2. **Settings and contracts:** new session setting `chaosWeighting` (`UNIFORM` | `WEIGHTED`, default UNIFORM). `createStrategy` returns Chaos for `CHAOS`, so the game loop needed no change.
+3. **Dashboard:** a **selection-rule tag with a tooltip** on the round card for every mode ("Uniform random", "Weighted random", "Most viewers wins"); in Chaos the candidate table shows each move's **chance** of being picked instead of its support and names no leader; the how-to-play text explains Chaos.
+4. **Setup wizard:** Chaos is offered. Choosing it moves the round length to 12 s (10 to 15 s per the design; changed back when switching mode, unless the streamer typed their own value), replaces the tie-break question with "how the random pick works" (every move equally likely, or likelier with more viewers behind it, up to 3 each), and the review step describes it.
+5. The selected move is re-validated against the position by the game manager exactly as in the other modes.
+6. Tests: modes 18 new (distribution, cap, spam, properties), game-core 6 new integration tests including a **property test across random positions** that the played move is always legal and always one that was proposed, API 5 end-to-end tests with mocks, web 16 new, Playwright 2 new. Demo: `pnpm --filter @crowdchess/modes demo`.
+
+### CLI Commands Executed
+- `pnpm add @crowdchess/modes@workspace:*` (web), `pnpm add -D tsx` (modes)
+- vitest in modes, game-core, api, web; `playwright test -g Chaos`, then the full Playwright suite
+- `pnpm --filter @crowdchess/modes demo`
+- `pnpm turbo run build test --force`
+
+### What Was Verified
+- **Uniform:** fixed draws land in equal quarters regardless of backers; 4,000 random picks give each of four moves 800 to 1,300 (the move with 100 backers gains nothing).
+- **Weighted:** shares of 1:2:3 of 6 for 1, 2, 3 backers; **a hundred viewers weigh the same as three** (odds `0.25 / 0.75`, not `1/1001 : 1000/1001`); 6,000 random picks land within the expected bands; a zero count still has weight 1.
+- **Spam prevention (properties):** odds always add up to 1; with weighting, no move is ever more than 3x as likely as another; adding viewers beyond the cap never changes anyone's odds. In the database a viewer repeating the same message six times is one entry.
+- **Always legal (property, 25 random positions with random proposals plus junk rows, either weighting, any draw):** the played move is legal and was proposed. Illegal rows in the database are never offered to the strategy.
+- **End to end (mocks):** a Chaos round plays one of the three proposed moves and stores how it was chosen; weighted mode is read from the session settings and used; no leaderboard or scores; with no proposals the bot still plays so the game isn't stuck; the contract rejects an unknown weighting.
+- **End to end (real Chrome, AC-07):** the wizard shows 12 s and the weighting question; the tag reads "Weighted random" and its tooltip explains the cap; with alice repeating `e5` five times plus bob and carol on e5 and dan on Nf6, the table shows e5 with **3** viewers (alice counted once), chances **75 % / 25 %**, no "Leading"; one of the two proposed moves is played, once, marked Chosen; no leaderboard. The uniform test shows 50 % / 50 % with 5 viewers against 1.
+- Full `turbo build test --force` (22 tasks) and the Playwright suite (8 tests) pass.
+
+### Debugging Notes
+- Type nits from the `as const` fixture (a literal `'UNIFORM'` blocked `'WEIGHTED'`) and a Chaos summary test that re-rendered outside the query provider; both test-side.
+- Existing tests that compared whole request bodies had to learn the new `chaosWeighting` field, and the "Chaos is unavailable" expectation was inverted.
+
+### Learnings
+- Randomness can't be asserted exactly in a browser test, so AC-07 is checked by what must hold for any draw (membership, the shown odds, once only), while the exact draw-to-move mapping is tested with injected random sources.
+- The odds shown on the dashboard come from the same function the strategy uses, so what viewers are told and what happens can't drift apart.
+- The cap is a constant (3), not a setting. If streamers need to change it, it is one new field.

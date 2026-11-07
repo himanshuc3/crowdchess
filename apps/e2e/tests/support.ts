@@ -60,7 +60,9 @@ export async function approveGoogleConsent(page: Page) {
 
 export interface SetupOptions {
   /** The mode's name as it reads on the form. Democracy by default. */
-  mode?: 'Democracy' | 'Battle Royale'
+  mode?: 'Democracy' | 'Battle Royale' | 'Chaos'
+  /** Runs on the mode step right after the mode is chosen, before the fields are filled in. */
+  onModeStep?: (page: Page) => Promise<void>
   username?: string
   roundSeconds?: number
   graceSeconds?: number
@@ -70,7 +72,7 @@ export interface SetupOptions {
  * The streamer's side of Appendix B steps 1-2, through the real UI: sign in, connect YouTube, choose
  * the live broadcast, configure Democracy, create and start. Returns the new session's id.
  */
-export async function setUpSession(page: Page, { mode = 'Democracy', username = 'e2e_streamer', roundSeconds = 6, graceSeconds = 1 }: SetupOptions = {}): Promise<string> {
+export async function setUpSession(page: Page, { mode = 'Democracy', onModeStep, username = 'e2e_streamer', roundSeconds = 6, graceSeconds = 1 }: SetupOptions = {}): Promise<string> {
   await approveGoogleConsent(page)
   await page.goto('/setup')
 
@@ -89,6 +91,7 @@ export async function setUpSession(page: Page, { mode = 'Democracy', username = 
 
   // 3. the mode and its settings
   await page.getByRole('radio', { name: new RegExp(`^${mode}`) }).check()
+  await onModeStep?.(page)
   await page.getByLabel('Your Lichess username').fill(username)
   await page.getByLabel('Round length (seconds)').fill(String(roundSeconds))
   await page.getByLabel('Extra time if nobody answers (seconds)').fill(String(graceSeconds))

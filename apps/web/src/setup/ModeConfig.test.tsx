@@ -22,12 +22,12 @@ async function replace(input: HTMLElement, text: string) {
 }
 
 describe('ModeConfig', () => {
-  it('starts from the defaults, with Democracy chosen, Battle Royale available and Chaos not yet', () => {
+  it('starts from the defaults, with Democracy chosen and every mode available', () => {
     setup()
     expect(screen.getByRole('radio', { name: /^Democracy/ })).toBeChecked()
     expect(screen.getByRole('radio', { name: /^Battle Royale/ })).toBeEnabled()
-    expect(screen.getByRole('radio', { name: /^Chaos/ })).toBeDisabled()
-    expect(screen.getAllByText('— not available yet')).toHaveLength(1)
+    expect(screen.getByRole('radio', { name: /^Chaos/ })).toBeEnabled()
+    expect(screen.queryByText('— not available yet')).toBeNull()
     expect(round()).toHaveValue('20')
     expect(grace()).toHaveValue('5')
     expect(screen.getByRole('radio', { name: 'Pick one at random' })).toBeChecked()
@@ -60,6 +60,41 @@ describe('ModeConfig', () => {
     await submit()
     await waitFor(() => expect(onSubmit).toHaveBeenCalled())
     expect(onSubmit.mock.calls[0][0]).toMatchObject({ mode: 'BATTLE_ROYALE', streamerLichessUsername: 'magnus_c' })
+  })
+
+  describe('Chaos', () => {
+    it('swaps the tie-break question for how the random pick works', async () => {
+      setup()
+      expect(screen.getByText('If moves are tied')).toBeInTheDocument()
+      expect(screen.queryByText('How the random pick works')).toBeNull()
+      await userEvent.click(screen.getByRole('radio', { name: /^Chaos/ }))
+      expect(screen.getByText('How the random pick works')).toBeInTheDocument()
+      expect(screen.queryByText('If moves are tied')).toBeNull()
+      expect(screen.getByRole('radio', { name: 'Every proposed move equally likely' })).toBeChecked()
+    })
+
+    it('moves the round length to the quick Chaos default, and back, unless the streamer chose their own', async () => {
+      setup()
+      expect(round()).toHaveValue('20')
+      await userEvent.click(screen.getByRole('radio', { name: /^Chaos/ }))
+      expect(round()).toHaveValue('12')
+      await userEvent.click(screen.getByRole('radio', { name: /^Democracy/ }))
+      expect(round()).toHaveValue('20')
+
+      await replace(round(), '45') // their own choice
+      await userEvent.click(screen.getByRole('radio', { name: /^Chaos/ }))
+      expect(round()).toHaveValue('45')
+    })
+
+    it('submits the chosen weighting', async () => {
+      const { onSubmit } = setup()
+      await userEvent.click(screen.getByRole('radio', { name: /^Chaos/ }))
+      await userEvent.click(screen.getByRole('radio', { name: /Moves with more viewers behind them are likelier/ }))
+      await userEvent.type(username(), 'magnus_c')
+      await submit()
+      await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+      expect(onSubmit.mock.calls[0][0]).toMatchObject({ mode: 'CHAOS', chaosWeighting: 'WEIGHTED', roundDurationSeconds: 12 })
+    })
   })
 
   describe('validation', () => {

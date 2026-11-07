@@ -221,3 +221,25 @@ describe('LiveDashboard: Battle Royale', () => {
     expect(within(card).queryByText(/No points yet/)).toBeNull()
   })
 })
+
+describe('LiveDashboard: Chaos', () => {
+  it('states the selection rule in the round card, for each mode', () => {
+    const { unmount } = show(sessionResponse({ mode: 'DEMOCRACY' }))
+    expect(screen.getByTestId('selection-rule')).toHaveTextContent('Most viewers wins')
+    unmount()
+    const chaos = show(sessionResponse({ mode: 'CHAOS' }))
+    expect(screen.getByTestId('selection-rule')).toHaveTextContent('Uniform random')
+    chaos.unmount()
+    show(sessionResponse({ mode: 'CHAOS', settings: { chaosWeighting: 'WEIGHTED' } }))
+    expect(screen.getByTestId('selection-rule')).toHaveTextContent('Weighted random')
+  })
+
+  it('shows chances instead of support, and no leaderboard, in a Chaos round', () => {
+    show(sessionResponse({ mode: 'CHAOS' }))
+    push(events.roundOpened(inSeconds(12)), events.roundUpdated())
+    expect(screen.getByRole('columnheader', { name: 'Chance' })).toBeInTheDocument()
+    expect(screen.queryByText('Leading')).toBeNull()
+    expect(screen.queryByText('Leaderboard', { selector: '.ant-card-head-title' })).toBeNull()
+    expect(screen.getByText(/Chaos: one of the proposed moves/)).toBeInTheDocument()
+  })
+})

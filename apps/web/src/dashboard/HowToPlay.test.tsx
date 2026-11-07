@@ -24,3 +24,12 @@ describe('HowToPlay', () => {
     expect(container.textContent).not.toMatch(/\bvot/i)
   })
 })
+
+describe('HowToPlay in Chaos', () => {
+  it('says the pick is random, and only then', () => {
+    const { rerender } = render(<HowToPlay mode="CHAOS" />)
+    expect(screen.getByText(/one of the proposed moves is picked at random/)).toBeInTheDocument()
+    rerender(<HowToPlay mode="DEMOCRACY" />)
+    expect(screen.queryByText(/picked at random/)).toBeNull()
+  })
+})

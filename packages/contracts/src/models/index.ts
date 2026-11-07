@@ -54,6 +54,8 @@ export const SessionSettingsSchema = z.object({
   roundDurationSeconds: z.number().int().positive().default(20),
   gracePeriodSeconds: z.number().int().positive().default(5),
   tieBreak: z.enum(['RANDOM', 'DETERMINISTIC']).default('RANDOM'),
+  /** Chaos only: every proposed move equally likely (UNIFORM), or weighted by how many viewers proposed it, capped (WEIGHTED). */
+  chaosWeighting: z.enum(['UNIFORM', 'WEIGHTED']).default('UNIFORM'),
   /** What to do when the audience proposes nothing, even after the grace period. */
   noProposalBehavior: z.enum(['SKIP', 'ABORT']).default('SKIP'),
   maxCandidatesPerRound: z.number().int().positive().default(50),

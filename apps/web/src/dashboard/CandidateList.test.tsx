@@ -70,3 +70,25 @@ describe('CandidateList', () => {
     expect(within(rows()[0]).getByText('Leading')).toBeInTheDocument()
   })
 })
+
+describe('CandidateList in Chaos', () => {
+  it('shows each move’s chance of being picked, not its support, and names no leader', () => {
+    render(<CandidateList candidates={CANDIDATES} totalSubmissions={6} open chaos={{ weighting: 'UNIFORM' }} />)
+    expect(screen.getByRole('columnheader', { name: 'Chance' })).toBeInTheDocument()
+    expect(screen.queryByRole('columnheader', { name: 'Support' })).toBeNull()
+    expect(screen.getAllByRole('progressbar', { name: /33% chance of being picked/ })).toHaveLength(3) // equal, whoever proposed them
+    expect(screen.queryByText('Leading')).toBeNull()
+    expect(screen.queryByText('Tied')).toBeNull()
+  })
+
+  it('weighted: popular moves have a bigger chance, but only up to the cap', () => {
+    render(<CandidateList candidates={[c('e5', 'e7e5', 1, 1), c('Nf6', 'g8f6', 9, 2)]} totalSubmissions={10} open chaos={{ weighting: 'WEIGHTED' }} />)
+    expect(screen.getByRole('progressbar', { name: 'e5: 25% chance of being picked' })).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: 'Nf6: 75% chance of being picked' })).toBeInTheDocument() // 9 viewers count as 3
+  })
+
+  it('still marks the move that was picked', () => {
+    render(<CandidateList candidates={CANDIDATES} totalSubmissions={6} open={false} chosenUci="g8f6" chaos={{ weighting: 'UNIFORM' }} />)
+    expect(screen.getAllByText('Chosen')).toHaveLength(1)
+  })
+})

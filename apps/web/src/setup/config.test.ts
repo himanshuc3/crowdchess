@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildCreateRequest, defaultConfig, LICHESS_USERNAME } from './config'
+import { buildCreateRequest, defaultConfig, defaultRoundSeconds, LICHESS_USERNAME } from './config'
 
 const valid = { ...defaultConfig, streamerLichessUsername: 'magnus_c' }
 
@@ -12,11 +12,24 @@ describe('buildCreateRequest', () => {
         roundDurationSeconds: 30,
         gracePeriodSeconds: 3,
         tieBreak: 'DETERMINISTIC',
+        chaosWeighting: 'UNIFORM',
         noProposalBehavior: 'SKIP',
         maxCandidatesPerRound: 10,
         streamerLichessUsername: 'magnus_c',
       },
     })
+  })
+
+  it('builds a Chaos request with its weighting', () => {
+    const request = buildCreateRequest({ ...valid, mode: 'CHAOS', chaosWeighting: 'WEIGHTED', roundDurationSeconds: 12 }, null)
+    expect(request.mode).toBe('CHAOS')
+    expect(request.settings).toMatchObject({ chaosWeighting: 'WEIGHTED', roundDurationSeconds: 12 })
+  })
+
+  it('Chaos rounds are shorter by default than the other modes’', () => {
+    expect(defaultRoundSeconds('CHAOS')).toBe(12)
+    expect(defaultRoundSeconds('DEMOCRACY')).toBe(20)
+    expect(defaultRoundSeconds('BATTLE_ROYALE')).toBe(20)
   })
 
   it('builds a Battle Royale request with the same settings', () => {

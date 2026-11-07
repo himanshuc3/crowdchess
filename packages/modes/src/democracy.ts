@@ -1,5 +1,6 @@
 import type { GameMode, SessionSettings } from '@crowdchess/contracts'
 import { createBattleRoyaleStrategy } from './battle-royale.js'
+import { createChaosStrategy } from './chaos.js'
 import type { GameModeStrategy, SelectionContext, SelectionResult, StrategyCandidate } from './strategy.js'
 
 export interface DemocracyOptions {
@@ -52,11 +53,11 @@ function pickRandom(leaders: readonly StrategyCandidate[], random: () => number)
 }
 
 /**
- * The strategy for a mode, or null for modes not implemented yet (Battle Royale and Chaos arrive
- * in later tasks).
+ * The strategy for a mode, or null for a mode that has none.
  */
-export function createStrategy(mode: GameMode, settings: Pick<SessionSettings, 'tieBreak'>, random?: () => number): GameModeStrategy | null {
+export function createStrategy(mode: GameMode, settings: Pick<SessionSettings, 'tieBreak'> & Partial<Pick<SessionSettings, 'chaosWeighting'>>, random?: () => number): GameModeStrategy | null {
   if (mode === 'DEMOCRACY') return createDemocracyStrategy({ tieBreak: settings.tieBreak, random })
   if (mode === 'BATTLE_ROYALE') return createBattleRoyaleStrategy({ tieBreak: settings.tieBreak, random })
+  if (mode === 'CHAOS') return createChaosStrategy({ weighting: settings.chaosWeighting, random })
   return null
 }

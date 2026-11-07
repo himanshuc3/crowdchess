@@ -19,6 +19,11 @@ export function HowToPlay({ mode = 'DEMOCRACY' }: { mode?: string }) {
       <Typography.Paragraph type="secondary" style={{ marginBottom: mode === 'BATTLE_ROYALE' ? 8 : 0 }}>
         If other viewers propose the same move, it gains support, and the move most viewers propose is played. Each viewer backs one move at a time; proposing a different one replaces the first.
       </Typography.Paragraph>
+      {mode === 'CHAOS' && (
+        <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+          Chaos: one of the proposed moves is picked at random, so every different move has a chance. Proposing the same move as others can raise its chance (in weighted mode), but a crowd can only count so much.
+        </Typography.Paragraph>
+      )}
       {mode === 'BATTLE_ROYALE' && (
         <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
           Battle Royale: every viewer whose proposal is the move that gets played earns 10 points, once per round. Scores add up over the whole game.

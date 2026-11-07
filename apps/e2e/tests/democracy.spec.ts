@@ -284,3 +284,75 @@ test('Battle Royale: no points when nobody proposed the played move', async ({ p
   await expect(leaderboardCard(page).getByText(/No points yet/)).toBeVisible()
   expect(await leaderboardRows(page).count()).toBe(0)
 })
+
+/**
+ * AC-07: Chaos selects a legal candidate using the configured random strategy and executes it once.
+ * Randomness cannot be asserted exactly, so this checks what must hold whatever the draw: the played
+ * move is one that viewers proposed, the rule and each move's chance are shown, spam adds nothing,
+ * and the move is sent once.
+ */
+test('Chaos (weighted): a proposed move is picked at random, the rule and the odds are shown, and it is played once', async ({ page }) => {
+  await setUpSession(page, {
+    mode: 'Chaos',
+    roundSeconds: 6,
+    onModeStep: async (p) => {
+      // Chaos is quick by default, and asks how the random pick should work instead of how to break ties.
+      await expect(p.getByLabel('Round length (seconds)')).toHaveValue('12')
+      await expect(p.getByText('If moves are tied')).toHaveCount(0)
+      await p.getByRole('radio', { name: /Moves with more viewers behind them are likelier/ }).check()
+    },
+  })
+  await feedLive(page)
+  await control.challenge('e2egame7')
+  await expect(status(page)).toContainText('Your move')
+  await control.streamerMoves('e2egame7', 'e2e4')
+  await roundOpen(page)
+
+  // The rule is stated up front, and the explanation is one hover away.
+  await expect(page.getByTestId('selection-rule')).toContainText('Weighted random')
+  await page.getByTestId('selection-rule').hover()
+  await expect(page.getByText(/no move counts for more than 3 viewers/)).toBeVisible()
+  await expect(page.getByText(/Chaos: one of the proposed moves is picked at random/)).toBeVisible()
+
+  // Three viewers propose e5, one proposes Nf6 — and one of the e5 viewers repeats it five times.
+  for (const viewer of ['alice', 'bob', 'carol']) await control.say(viewer, 'e5')
+  for (let i = 0; i < 5; i++) await control.say('alice', 'e5')
+  await control.say('dan', 'Nf6')
+  await expect(candidateRows(page)).toHaveCount(2)
+  await expect(supportCell(candidateRows(page).filter({ hasText: 'e5' }))).toHaveText('3') // alice counted once
+  await expect(page.getByRole('columnheader', { name: 'Chance' })).toBeVisible()
+  await expect(candidateRows(page).filter({ hasText: 'e5' }).getByRole('progressbar')).toHaveAttribute('aria-label', 'e5: 75% chance of being picked')
+  await expect(candidateRows(page).filter({ hasText: 'Nf6' }).getByRole('progressbar')).toHaveAttribute('aria-label', 'Nf6: 25% chance of being picked')
+  await expect(page.getByText('Leading')).toHaveCount(0) // nobody "leads" a random pick
+
+  // The round ends and one of the two proposed moves is played, exactly once.
+  await expect.poll(async () => (await control.state()).lichess.botMoves, { timeout: 30_000 }).toHaveLength(1)
+  const played = (await control.state()).lichess.botMoves[0]
+  expect(['e2egame7:e7e5', 'e2egame7:g8f6']).toContain(played)
+  await expect(candidateRows(page).filter({ hasText: 'Chosen' })).toHaveCount(1)
+  await expect(status(page)).toContainText('Your move')
+  await sleep(500)
+  expect((await control.state()).lichess.botMoves).toHaveLength(1)
+
+  // No points, no leaderboard.
+  await expect(leaderboardCard(page)).toHaveCount(0)
+})
+
+test('Chaos (uniform): every different move has the same chance, however many viewers proposed it', async ({ page }) => {
+  await setUpSession(page, { mode: 'Chaos', roundSeconds: 6 }) // uniform is the default
+  await feedLive(page)
+  await control.challenge('e2egame8')
+  await expect(status(page)).toContainText('Your move')
+  await control.streamerMoves('e2egame8', 'e2e4')
+  await roundOpen(page)
+  await expect(page.getByTestId('selection-rule')).toContainText('Uniform random')
+
+  for (const viewer of ['a1', 'a2', 'a3', 'a4', 'a5']) await control.say(viewer, 'c5')
+  await control.say('lone', 'Nc6')
+  await expect(candidateRows(page)).toHaveCount(2)
+  await expect(candidateRows(page).filter({ hasText: 'c5' }).getByRole('progressbar')).toHaveAttribute('aria-label', 'c5: 50% chance of being picked')
+  await expect(candidateRows(page).filter({ hasText: 'Nc6' }).getByRole('progressbar')).toHaveAttribute('aria-label', 'Nc6: 50% chance of being picked')
+
+  await expect.poll(async () => (await control.state()).lichess.botMoves, { timeout: 30_000 }).toHaveLength(1)
+  expect(['e2egame8:c7c5', 'e2egame8:b8c6']).toContain((await control.state()).lichess.botMoves[0])
+})

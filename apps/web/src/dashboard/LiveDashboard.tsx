@@ -12,6 +12,7 @@ import { HowToPlay } from './HowToPlay'
 import { Leaderboard } from './Leaderboard'
 import { MoveHistory } from './MoveHistory'
 import { RoundTimer } from './RoundTimer'
+import { SelectionRule } from './SelectionRule'
 import { SessionControls } from './SessionControls'
 
 export interface LiveDashboardProps extends Pick<DashboardProviderProps, 'fetchSession' | 'socket'> {
@@ -75,10 +76,10 @@ function DashboardView({ animateBoard }: { animateBoard: boolean }) {
               onAction={(action: SessionAction) => control.mutate({ id: state.sessionId, action })}
             />
           </Card>
-          <Card title="This round" style={{ marginTop: 24 }}>
+          <Card title="This round" style={{ marginTop: 24 }} extra={<SelectionRule mode={state.mode} settings={state.settings} />}>
             <RoundTimer round={round} />
             <div style={{ marginTop: 16 }}>
-              <CandidateList candidates={round?.candidates ?? []} totalSubmissions={round?.totalSubmissions ?? 0} chosenUci={open ? null : round?.selectedMove} open={Boolean(open)} />
+              <CandidateList candidates={round?.candidates ?? []} totalSubmissions={round?.totalSubmissions ?? 0} chosenUci={open ? null : round?.selectedMove} open={Boolean(open)} chaos={state.mode === 'CHAOS' ? { weighting: state.settings.chaosWeighting } : null} />
             </div>
           </Card>
           {state.mode === 'BATTLE_ROYALE' && (

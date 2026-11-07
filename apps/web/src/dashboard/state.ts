@@ -4,6 +4,8 @@ import type { CandidateSummary, GetSessionResponse, LeaderboardEntry, RoundStatu
 export interface DashboardState {
   sessionId: string
   mode: string
+  /** The settings that decide how a move is chosen, so the dashboard can say so. */
+  settings: { chaosWeighting: 'UNIFORM' | 'WEIGHTED'; tieBreak: 'RANDOM' | 'DETERMINISTIC' }
   status: string
   game: null | { fen: string; botColor: 'white' | 'black'; turn: 'white' | 'black' | null; moveList: string[]; isGameOver: boolean; isCheck: boolean }
   round: null | RoundView
@@ -40,6 +42,7 @@ export function initialState(data: GetSessionResponse): DashboardState {
   return {
     sessionId: session.id,
     mode: session.mode,
+    settings: { chaosWeighting: session.settings.chaosWeighting, tieBreak: session.settings.tieBreak },
     status: session.status,
     game: game
       ? {
