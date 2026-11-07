@@ -222,3 +222,15 @@ describe('BoundedSet', () => {
     expect(set.add('a')).toBe(true) // forgotten, so it counts as new again
   })
 })
+
+describe('MockYoutube bookkeeping used by end-to-end tests', () => {
+  it('counts chat polls and empties the chats on reset', async () => {
+    mock.addMessage(CHAT, { text: 'e4', id: 'm1' })
+    await client.pollChat(CHAT)
+    await client.pollChat(CHAT)
+    expect(mock.chatPolls).toBe(2)
+    mock.reset()
+    expect(mock.chatPolls).toBe(0)
+    expect((await client.pollChat(CHAT)).messages).toEqual([])
+  })
+})

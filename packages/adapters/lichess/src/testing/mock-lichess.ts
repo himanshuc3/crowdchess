@@ -80,6 +80,32 @@ export class MockLichess {
     for (let i = 0; i < count; i++) this.failures.push({ status, ...options })
   }
 
+  /** Game streams currently open (clients following a game). Zero once everything has detached. */
+  get openGameStreams(): number {
+    let n = 0
+    for (const g of this.games.values()) n += g.streams.size
+    return n
+  }
+
+  /** Event streams currently open (the bot listening for challenges). */
+  get openEventStreams(): number {
+    return this.eventStreams.size
+  }
+
+  /** Forgets all games, challenges and history, and closes every stream, ready for a new test. */
+  reset(): void {
+    this.dropStreams()
+    this.games.clear()
+    this.challenges.clear()
+    this.botMoves.length = 0
+    this.accepted.length = 0
+    this.declined.length = 0
+    this.connections.clear()
+    this.failures.length = 0
+    this.suppressStatePush = false
+    this.botColorOnAccept = 'black'
+  }
+
   /** Removes any failures queued by `failNext` that have not fired yet. */
   clearFailures(): void {
     this.failures.length = 0

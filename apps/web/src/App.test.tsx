@@ -80,6 +80,21 @@ describe('layout and routing', () => {
     expect(await screen.findByTestId('account')).toHaveTextContent('Streamer')
   })
 
+  it('after signing in, things that failed while signed out are asked again (the YouTube status on the setup page)', async () => {
+    let signedIn = false
+    routes['GET /api/auth/me'] = () => (signedIn ? json(200, { user: { id: USER_ID, displayName: 'Streamer' } })() : json(401, { message: 'Authentication required' })())
+    routes['GET /api/youtube/status'] = () => (signedIn ? json(200, { connected: true, channelId: 'UCabc', channelTitle: 'Ada plays chess' })() : json(401, { message: 'Authentication required' })())
+    routes['POST /api/auth/dev-login'] = () => {
+      signedIn = true
+      return json(200, { token: 't', user: { id: USER_ID, displayName: 'Streamer' } })()
+    }
+    renderApp('/setup')
+    expect(await screen.findByText('Could not check your YouTube connection')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /sign in \(development\)/i }))
+    expect(await screen.findByTestId('channel')).toHaveTextContent('Ada plays chess')
+    expect(screen.queryByText('Could not check your YouTube connection')).toBeNull()
+  })
+
   it('opens a dashboard from a session id, and rejects text that is not one', async () => {
     renderApp('/setup')
     const input = screen.getByLabelText('Session id')

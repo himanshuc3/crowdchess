@@ -200,3 +200,22 @@ describe('actions', () => {
     expect(mock.botMoves).toEqual(['g1:e7e5'])
   })
 })
+
+describe('MockLichess bookkeeping used by end-to-end tests', () => {
+  it('counts open streams and clears them on reset', async () => {
+    mock.startGame('g1')
+    const abort = new AbortController()
+    const events = adapter.streamIncomingEvents(abort.signal)
+    const game = adapter.streamGame('g1', abort.signal)
+    void events.next()
+    void game.next()
+    await expect.poll(() => mock.openGameStreams).toBe(1)
+    await expect.poll(() => mock.openEventStreams).toBe(1)
+
+    mock.reset()
+    expect(mock.games.size).toBe(0)
+    expect(mock.botMoves).toEqual([])
+    expect(mock.openGameStreams).toBe(0)
+    abort.abort()
+  })
+})

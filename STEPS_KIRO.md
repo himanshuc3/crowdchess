@@ -972,3 +972,43 @@ In `apps/web/src/dashboard/` (installed `react-chessboard` 5.12, which supports 
 - The session endpoint recomputes the candidate list on every request. Fine for a dashboard that fetches on (re)connect; it would need caching if many clients polled it.
 - A custom start position would show an empty move list after a refresh (see step 1); standard chess is the only variant accepted anyway.
 - Visual check still outstanding (no browser extension): the mock backend is there so the page can be watched.
+
+---
+
+## Task 20: End-to-End Democracy Demo
+
+### Steps Taken
+1. **Test harness (`apps/api/scripts/e2e-harness.ts`, `pnpm --filter @crowdchess/api e2e:harness`):** one process running the **real API** (PostgreSQL schema `e2e`, freshly migrated; Redis database 5) with the mock Lichess and mock YouTube/Google standing in for the outside world, plus a **control server** (port 3302) that lets a test, or a person, play the streamer on Lichess and the viewers in the chat: challenge, streamer move, finish game, issue a Google authorization code, say something in chat, read back "what is still open" (`/state`), the session transition history, and `/reset`. It has to be its own process because the API needs the SWC loader for decorator metadata, which Playwright's transpiler does not provide.
+2. **`apps/e2e` (Playwright 1.65, system Chrome via `channel: 'chrome'`, so no browser download):** starts the harness and the web app (Vite on port 3300, proxying `/api` and `/ws` to the API) and runs the tests in a real browser, one at a time. Google's consent screen is replaced by answering the navigation to `accounts.google.com` as Google would after approval (redirect back with a real one-time code from the mock and the `state` the app asked for).
+3. **Four tests (`tests/democracy.spec.ts`):**
+   - **A full Democracy game (Appendix B steps 1-7; AC-01, 02, 03, 05, 08):** development sign-in, Connect YouTube, choose the live broadcast, configure Democracy, create and start; challenge → the bot accepts; the board is drawn from the streamer's side; the streamer plays e4 on Lichess and the board, move list and status follow; the round opens with a countdown; viewers propose `e5`, `Nf6`, `!move Nf6`, `g8f6` and chat; the dashboard shows `Nf6` leading with 3 viewers (75 %) against `e5` with 1; nothing is played while viewers are still choosing; at the deadline `Nf6` (not the first-proposed `e5`) is chosen and sent **exactly once**; the dashboard shows the new position, the move in the history and "Your move"; the session passed through `CONNECTING_YOUTUBE → WAITING_FOR_LICHESS_CHALLENGE → GAME_READY → STREAMER_TURN → AUDIENCE_TURN → MOVE_SUBMITTING → STREAMER_TURN` in that order; a second round then opens clean after the streamer's next move.
+   - **Rejections (AC-04):** a message sent before the round (stale), chatter, `!move banana`, an illegal move, a blocked king move, castling when impossible, and the same viewer proposing the same move three ways: none changes the candidates (one move, one backer); the one valid move is played once; late answers after the round closed go nowhere.
+   - **Pause and stop (AC-09):** pause asks first and stops reading chat (the poll count freezes, a message sent while paused is not taken); resume restarts it and the bot plays the move viewers had proposed; stop asks first and says what it does; afterwards the controls are gone, the Lichess game is ended, **no game stream is left open, chat polling has stopped for good, and no round-deadline timer is left in Redis**.
+   - **Game over on Lichess:** two rounds to fool's mate, the result arrives, the session becomes `COMPLETED` (event `GAME_ENDED`), streams are released, and the history shows `Qh4#`.
+4. **Demo:** `pnpm e2e:demo` runs the full game headed with slow motion so a person can watch Appendix B steps 1-7 in the browser. `pnpm e2e` runs all four.
+5. Mocks gained `openGameStreams`, `openEventStreams`, `chatPolls` and `reset()` (tested), used for the cleanup checks.
+6. UI: `RoundTimer` has a `round-countdown` test id (present only while a round is actually open); signing in now refreshes everything that failed while signed out (see Debugging).
+
+### Appendix B steps 8-9 (Battle Royale, Chaos, participation summary)
+Not part of this task: steps 1-7 are Democracy. Battle Royale and Chaos are Tasks 21-22.
+
+### CLI Commands Executed
+- `pnpm install` (adds `@playwright/test`), `pnpm --filter @crowdchess/e2e exec playwright test` (many runs; three consecutive full passes at the end)
+- two mutation runs (below)
+- `pnpm turbo run build test --force` (twice)
+
+### What Was Verified
+- **Acceptance criteria:** AC-01 (authorize YouTube and pick a live broadcast through the wizard), AC-02 (challenge accepted, session moves to `GAME_READY`/`STREAMER_TURN`), AC-03 (a legal SAN move appears on the dashboard as soon as it is sent; UCI and prefixed forms too), AC-04 (stale, chatter, malformed, illegal, duplicate), AC-05 (the move most viewers proposed is played, once), AC-08 (position, move history, turn on the dashboard follow what Lichess confirms), AC-09 (pause/stop and cleanup).
+- **Mutation checks:** making the game loop ignore the mode's strategy turns the full-game test red ("expected Nf6, received e5 Chosen"); making pause not stop chat reading turns the pause test red (chat polls kept rising: expected 18, got 29).
+- Full `turbo build test --force`: 22 tasks (including the new package's type-check) pass twice: web 250, api 135, game-core 306, chess 49, contracts 40, adapters 54 + 38, modes 14, database 18.
+
+### Debugging Notes
+- **Two defects in my own first tests:** a `Continue` selector also matched "Continue without a broadcast", and a cell named `1` matched both the row number and the viewer count. Both fixed with exact matching and by addressing the column.
+- **The UI showed "Time left to propose" even when no round existed** ("No round yet" underneath), so a test waiting for that text sent chat before the round opened and the messages were (correctly) dropped as stale. It also made a bot reply in one test come from the *fallback* move instead of the viewer's, a false pass that the later assertions caught. The countdown now has its own test id, and every test waits for it before the audience speaks.
+- **Real UI bug found by planning the flow:** after the development sign-in, the setup page's YouTube-status query had already failed (401) and stayed failed until a reload. Sign-in now invalidates everything except the user; there is a unit test for it.
+- The suite initially shared Redis database 0 with development and the other tests; the harness's cleanup (and its "no deadline keys left" assertion) would have interfered with them. It now uses Redis database 5.
+
+### Learnings
+- Run with `pnpm e2e`; it needs Google Chrome, PostgreSQL and Redis (`docker compose up -d`), takes about a minute, and is kept out of `turbo test` on purpose (its `test` script just says how to run it).
+- A viewer's message that arrives in the moments between the streamer's move and the round opening is dropped, because there is nothing to answer yet. That is deliberate (it is how stale answers are refused) but it means viewers who type instantly after the streamer moves will occasionally miss the round. The dashboard shows the countdown only once the round is open.
+- Only the *outside* world is mocked. A genuine run against Lichess and YouTube needs real credentials and has not been done.

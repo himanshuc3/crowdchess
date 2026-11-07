@@ -10,7 +10,7 @@ export function RoundTimer({ round }: { round: RoundView | null }) {
     return <Statistic title="Time left to propose" value={text} valueStyle={{ fontSize: 18 }} />
   }
   return (
-    <div>
+    <div data-testid="round-countdown">
       {/* Keyed by deadline so an extension restarts the countdown from the new time. */}
       <Countdown key={round.closesAt} title="Time left to propose" value={new Date(round.closesAt).getTime()} format="mm:ss" />
       {round.extended && <Tag color="gold">Extra time: nobody has proposed a move</Tag>}

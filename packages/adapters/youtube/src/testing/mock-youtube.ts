@@ -140,6 +140,22 @@ export class MockYoutube {
     this.mustChat(liveChatId).state = 'disabled'
   }
 
+  /** How many times a live chat has been polled so far. */
+  get chatPolls(): number {
+    return this.requests.filter((r) => r.includes('/liveChat/messages')).length
+  }
+
+  /** Empties every chat and the request log, ready for a new test. Broadcasts and credentials stay. */
+  reset(): void {
+    for (const chat of this.chats.values()) {
+      chat.messages.length = 0
+      chat.state = 'live'
+    }
+    this.requests.length = 0
+    this.failures.length = 0
+    this.repeatWholeChat = false
+  }
+
   /** The next `count` matching API requests fail with this status/reason. */
   failNext(count: number, status: number, options: { reason?: string; headers?: Record<string, string>; path?: RegExp } = {}): void {
     for (let i = 0; i < count; i++) this.failures.push({ status, ...options })

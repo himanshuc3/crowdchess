@@ -11,7 +11,9 @@
     "lint": "turbo lint",
     "db:generate": "turbo db:generate",
     "db:migrate": "turbo db:migrate",
-    "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\""
+    "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\"",
+    "e2e": "pnpm --filter @crowdchess/e2e test:e2e",
+    "e2e:demo": "pnpm --filter @crowdchess/e2e demo"
   },
   "devDependencies": {
     "turbo": "^2.3.3",
