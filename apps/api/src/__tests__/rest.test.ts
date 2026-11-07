@@ -173,6 +173,74 @@ describe('GET /api/sessions', () => {
   })
 })
 
+describe('GET /api/sessions/:id: live detail for resynchronising a dashboard', () => {
+  async function seed(token: string, moves: string[] | null, roundJson: object | null = null) {
+    const { id } = await newSession(token)
+    const prisma = server.app.get(PrismaService)
+    const game = await prisma.game.create({ data: { sessionId: id, platformGameId: 'abc12345' } })
+    if (moves) await prisma.gameEvent.create({ data: { gameId: game.id, eventType: 'GAME_STATE', payloadJson: { moves, status: 'started' } } })
+    const round = await prisma.round.create({
+      data: { gameId: game.id, ply: moves?.length ?? 0, mode: 'DEMOCRACY', status: 'OPEN', opensAt: new Date(), closesAt: new Date(Date.now() + 20_000), resultJson: roundJson ?? undefined },
+    })
+    return { id, round, prisma }
+  }
+
+  it('includes the move list in standard notation', async () => {
+    const { token } = await login()
+    const { id } = await seed(token, ['e2e4', 'e7e5', 'g1f3'])
+    const res = await http().get(`/api/sessions/${id}`).set(bearer(token)).expect(200)
+    expect(res.body.game.moveList).toEqual(['e4', 'e5', 'Nf3'])
+    expect(GetSessionResponseSchema.parse(res.body).game?.moveList).toEqual(['e4', 'e5', 'Nf3'])
+  })
+
+  it('has an empty move list before any move, and when the stored moves do not replay from the standard start', async () => {
+    const { token } = await login()
+    const fresh = await seed(token, null)
+    expect((await http().get(`/api/sessions/${fresh.id}`).set(bearer(token)).expect(200)).body.game.moveList).toEqual([])
+    const odd = await seed(token, ['e2e5'])
+    expect((await http().get(`/api/sessions/${odd.id}`).set(bearer(token)).expect(200)).body.game.moveList).toEqual([])
+  })
+
+  it('uses the latest position Lichess reported', async () => {
+    const { token } = await login()
+    const { id, prisma } = await seed(token, ['e2e4'])
+    const game = await prisma.game.findFirstOrThrow({ where: { sessionId: id } })
+    await new Promise((r) => setTimeout(r, 5))
+    await prisma.gameEvent.create({ data: { gameId: game.id, eventType: 'GAME_STATE', payloadJson: { moves: ['e2e4', 'c7c5'], status: 'started' } } })
+    expect((await http().get(`/api/sessions/${id}`).set(bearer(token)).expect(200)).body.game.moveList).toEqual(['e4', 'c5'])
+  })
+
+  it('includes the round’s candidates, one per move, in the order first proposed, with how many back each', async () => {
+    const { token } = await login()
+    const { id, round, prisma } = await seed(token, ['e2e4'])
+    const row = (viewerId: string, uci: string, san: string, valid = true) => prisma.moveCandidate.create({ data: { roundId: round.id, viewerId, canonicalUci: uci, san, valid } })
+    await row('a', 'e7e5', 'e5')
+    await new Promise((r) => setTimeout(r, 5))
+    await row('b', 'g8f6', 'Nf6')
+    await row('c', 'g8f6', 'Nf6')
+    await row('d', 'c7c5', 'c5', false) // abandoned: does not count
+
+    const res = await http().get(`/api/sessions/${id}`).set(bearer(token)).expect(200)
+    const parsed = GetSessionResponseSchema.parse(res.body)
+    expect(parsed.round?.candidates.map((c) => [c.san, c.submissionCount])).toEqual([['e5', 1], ['Nf6', 2]])
+    expect(parsed.round?.totalSubmissions).toBe(3)
+    expect(parsed.round?.extended).toBe(false)
+  })
+
+  it('says whether the round was extended', async () => {
+    const { token } = await login()
+    const { id } = await seed(token, ['e2e4'], { extended: true, extendedByMs: 5000 })
+    expect((await http().get(`/api/sessions/${id}`).set(bearer(token)).expect(200)).body.round.extended).toBe(true)
+  })
+
+  it('has an empty candidate list for a round nobody has proposed in', async () => {
+    const { token } = await login()
+    const { id } = await seed(token, ['e2e4'])
+    const res = await http().get(`/api/sessions/${id}`).set(bearer(token)).expect(200)
+    expect(res.body.round).toMatchObject({ candidates: [], totalSubmissions: 0 })
+  })
+})
+
 describe('session controls', () => {
   it('start moves DRAFT to CONNECTING_YOUTUBE, then on to waiting for a Lichess challenge', async () => {
     const { token } = await login()

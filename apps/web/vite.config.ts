@@ -18,5 +18,7 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
     css: false,
+    // The longest tests type through multi-step forms; they take ~2.5s alone and more when the whole suite runs at once.
+    testTimeout: 20_000,
   },
 })

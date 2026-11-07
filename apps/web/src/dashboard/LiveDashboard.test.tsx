@@ -53,7 +53,7 @@ describe('LiveDashboard: what it shows on arrival', () => {
   })
 
   it('draws the board from the streamer’s side: the opposite of the bot’s colour', () => {
-    show(sessionResponse({ game: { id: 'g', platformGameId: 'x', botColor: 'white', currentFen: START_FEN, status: 'ACTIVE' } }))
+    show(sessionResponse({ game: { id: 'g', platformGameId: 'x', botColor: 'white', currentFen: START_FEN, status: 'ACTIVE', moveList: [] } }))
     expect(screen.getByRole('img', { name: /black at the bottom/ })).toBeInTheDocument()
   })
 

@@ -18,6 +18,8 @@ export interface RoundView {
   id: string
   ply: number
   status: RoundStatus
+  /** The position the round was opened on. If the game moves to another while it is open, the round is void. */
+  fenAtOpen: string | null
   /** When proposals stop being accepted (moves if the round is extended). */
   closesAt: string | null
   extended: boolean
@@ -44,7 +46,7 @@ export function initialState(data: GetSessionResponse): DashboardState {
           fen: game.currentFen,
           botColor: game.botColor === 'white' ? 'white' : 'black',
           turn: game.currentFen.split(' ')[1] === 'b' ? 'black' : 'white',
-          moveList: [],
+          moveList: game.moveList,
           isGameOver: game.status !== 'ACTIVE',
           isCheck: false,
         }
@@ -54,18 +56,25 @@ export function initialState(data: GetSessionResponse): DashboardState {
           id: round.id,
           ply: round.ply,
           status: round.status as RoundStatus,
+          fenAtOpen: game?.currentFen ?? null,
           closesAt: round.closesAt,
-          extended: false,
-          candidates: [],
-          totalSubmissions: 0,
+          extended: round.extended,
+          candidates: round.candidates,
+          totalSubmissions: round.totalSubmissions,
           selectedMove: round.selectedMove,
-          selectedSan: null,
+          selectedSan: round.candidates.find((c) => c.canonicalUci === round.selectedMove)?.san ?? null,
         }
       : null,
     lastConfirmed: null,
     leaderboard: [],
     events: [],
   }
+}
+
+/** Same position for our purposes: pieces, side to move and castling rights (clocks and en-passant don't matter). */
+function samePosition(a: string, b: string): boolean {
+  const key = (fen: string) => fen.split(' ').slice(0, 3).join(' ')
+  return key(a) === key(b)
 }
 
 /** Applies one server event. Events for another session are ignored. */
@@ -80,9 +89,17 @@ export function dashboardReducer(state: DashboardState, action: DashboardAction)
     case 'session.updated':
       return { ...logged, status: event.status, mode: event.mode }
 
-    case 'game.state':
+    case 'game.state': {
+      // The streamer moved (or Lichess changed the game) while viewers were still proposing: the
+      // proposals answer a position that no longer exists. The server says so with round.closed; if
+      // that event is late or lost, don't leave stale candidates on screen.
+      const round =
+        state.round?.status === 'OPEN' && state.round.fenAtOpen && !samePosition(state.round.fenAtOpen, event.fen)
+          ? { ...state.round, status: 'SKIPPED' as const, candidates: [], totalSubmissions: 0 }
+          : state.round
       return {
         ...logged,
+        round,
         game: {
           fen: event.fen,
           botColor: state.game?.botColor ?? 'black',
@@ -92,6 +109,7 @@ export function dashboardReducer(state: DashboardState, action: DashboardAction)
           isCheck: event.isCheck,
         },
       }
+    }
 
     case 'round.opened':
       return {
@@ -100,6 +118,7 @@ export function dashboardReducer(state: DashboardState, action: DashboardAction)
           id: event.roundId,
           ply: event.ply,
           status: 'OPEN',
+          fenAtOpen: state.game?.fen ?? null,
           closesAt: event.closesAt,
           extended: false,
           candidates: [],

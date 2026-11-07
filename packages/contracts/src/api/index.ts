@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { GameModeSchema } from '../models/enums.js'
+import { CandidateSummarySchema } from '../events/index.js'
 import { SessionSettingsSchema } from '../models/index.js'
 
 // ─── Broadcast (YouTube) ───
@@ -126,6 +127,8 @@ export const GetSessionResponseSchema = z.object({
       botColor: z.string(),
       currentFen: z.string(),
       status: z.string(),
+      /** Moves played so far in standard notation, White's first. Empty if none or not known. */
+      moveList: z.array(z.string()).default([]),
     })
     .nullable()
     .optional(),
@@ -138,6 +141,11 @@ export const GetSessionResponseSchema = z.object({
       opensAt: z.string().datetime(),
       closesAt: z.string().datetime().nullable(),
       selectedMove: z.string().nullable(),
+      /** Whether the round was given its one grace period. */
+      extended: z.boolean().default(false),
+      /** One entry per distinct move, in the order first proposed (the same as `round.updated`). */
+      candidates: z.array(CandidateSummarySchema).default([]),
+      totalSubmissions: z.number().int().nonnegative().default(0),
     })
     .nullable()
     .optional(),

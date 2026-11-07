@@ -7,9 +7,9 @@ const run = (state: DashboardState, ...evs: ReturnType<typeof events.sessionUpda
 
 describe('initialState', () => {
   it('starts from what the page loaded', () => {
-    const s = initialState(sessionResponse({ status: 'AUDIENCE_TURN', game: { id: 'g', platformGameId: 'x', botColor: 'white', currentFen: AFTER_E4, status: 'ACTIVE' }, round: { id: ROUND_ID, ply: 1, mode: 'DEMOCRACY', status: 'OPEN', opensAt: '2026-11-07T12:00:00.000Z', closesAt, selectedMove: null } }))
+    const s = initialState(sessionResponse({ status: 'AUDIENCE_TURN', game: { id: 'g', platformGameId: 'x', botColor: 'white', currentFen: AFTER_E4, status: 'ACTIVE', moveList: ['e4'] }, round: { id: ROUND_ID, ply: 1, mode: 'DEMOCRACY', status: 'OPEN', opensAt: '2026-11-07T12:00:00.000Z', closesAt, selectedMove: null, extended: false, candidates: [], totalSubmissions: 0 } }))
     expect(s).toMatchObject({ status: 'AUDIENCE_TURN', mode: 'DEMOCRACY' })
-    expect(s.game).toMatchObject({ fen: AFTER_E4, botColor: 'white', turn: 'black', moveList: [], isGameOver: false })
+    expect(s.game).toMatchObject({ fen: AFTER_E4, botColor: 'white', turn: 'black', moveList: ['e4'], isGameOver: false })
     expect(s.round).toMatchObject({ id: ROUND_ID, status: 'OPEN', closesAt, candidates: [], extended: false })
   })
 
@@ -18,7 +18,7 @@ describe('initialState', () => {
   })
 
   it('treats a finished game as over', () => {
-    expect(initialState(sessionResponse({ game: { id: 'g', platformGameId: 'x', botColor: 'black', currentFen: START_FEN, status: 'COMPLETED' } })).game?.isGameOver).toBe(true)
+    expect(initialState(sessionResponse({ game: { id: 'g', platformGameId: 'x', botColor: 'black', currentFen: START_FEN, status: 'COMPLETED', moveList: [] } })).game?.isGameOver).toBe(true)
   })
 })
 
@@ -113,5 +113,80 @@ describe('dashboardReducer', () => {
     const snapshot = JSON.stringify(before)
     run(before, events.sessionUpdated('PAUSED'), events.roundOpened(closesAt), events.gameState(AFTER_E4, ['e4'], 'black'))
     expect(JSON.stringify(before)).toBe(snapshot)
+  })
+})
+
+describe('initialState from a full REST answer', () => {
+  it('brings the move list, the candidates and the extension with it, so a refresh loses nothing', () => {
+    const s = initialState(
+      sessionResponse({
+        status: 'AUDIENCE_TURN',
+        game: { id: 'g', platformGameId: 'x', botColor: 'black', currentFen: AFTER_E4, status: 'ACTIVE', moveList: ['e4'] },
+        round: { id: ROUND_ID, ply: 1, mode: 'DEMOCRACY', status: 'OPEN', opensAt: '2026-11-07T12:00:00.000Z', closesAt, selectedMove: null, extended: true, candidates: CANDIDATES, totalSubmissions: 6 },
+      }),
+    )
+    expect(s.game?.moveList).toEqual(['e4'])
+    expect(s.round).toMatchObject({ extended: true, totalSubmissions: 6, fenAtOpen: AFTER_E4 })
+    expect(s.round?.candidates.map((c) => c.san)).toEqual(['e5', 'Nf6', 'c5'])
+  })
+
+  it('knows the san of an already chosen move', () => {
+    const s = initialState(
+      sessionResponse({
+        game: { id: 'g', platformGameId: 'x', botColor: 'black', currentFen: AFTER_E4, status: 'ACTIVE', moveList: ['e4'] },
+        round: { id: ROUND_ID, ply: 1, mode: 'DEMOCRACY', status: 'SUBMITTING', opensAt: '2026-11-07T12:00:00.000Z', closesAt, selectedMove: 'g8f6', extended: false, candidates: CANDIDATES, totalSubmissions: 6 },
+      }),
+    )
+    expect(s.round).toMatchObject({ selectedMove: 'g8f6', selectedSan: 'Nf6' })
+  })
+})
+
+describe('the streamer moves while viewers are still proposing', () => {
+  const during = () => run(initialState(sessionResponse({ game: { id: 'g', platformGameId: 'x', botColor: 'black', currentFen: AFTER_E4, status: 'ACTIVE', moveList: ['e4'] } })), events.roundOpened(closesAt), events.roundUpdated())
+
+  it('voids the open round and its candidates when the position changes, even if round.closed never arrives', () => {
+    const s = run(during(), events.gameState(AFTER_E4_E5, ['e4', 'e5', 'Nf3'], 'black'))
+    expect(s.round).toMatchObject({ status: 'SKIPPED', candidates: [], totalSubmissions: 0 })
+  })
+
+  it('does not void it for a repeat of the same position (clocks and en-passant do not matter)', () => {
+    const s = run(during(), events.gameState(AFTER_E4.replace(' 0 1', ' 5 9'), ['e4'], 'black'))
+    expect(s.round).toMatchObject({ status: 'OPEN', totalSubmissions: 6 })
+  })
+
+  it('leaves a round alone once it is no longer open (the bot’s own move changes the position)', () => {
+    const closed = run(during(), events.roundClosed('SUBMITTING', 'g8f6', 'Nf6'))
+    const s = run(closed, events.gameState(AFTER_E4_E5, ['e4', 'Nf6'], 'white'))
+    expect(s.round).toMatchObject({ status: 'SUBMITTING', selectedMove: 'g8f6' })
+    expect(s.round?.candidates).toHaveLength(3)
+  })
+
+  it('the server’s own round.closed (skipped) is applied too, and the next round starts clean', () => {
+    const s = run(during(), events.roundClosed('SKIPPED'), events.gameState(AFTER_E4_E5, ['e4', 'e5', 'Nf3'], 'black'), events.roundOpened(closesAt, ROUND_2_ID, 3))
+    expect(s.round).toMatchObject({ id: ROUND_2_ID, status: 'OPEN', candidates: [], fenAtOpen: AFTER_E4_E5 })
+  })
+
+  it('a late update for the voided round does not bring its candidates back', () => {
+    const s = run(during(), events.roundClosed('SKIPPED'), events.roundOpened(closesAt, ROUND_2_ID, 3), events.roundUpdated(CANDIDATES, 6, ROUND_ID))
+    expect(s.round).toMatchObject({ id: ROUND_2_ID, candidates: [] })
+  })
+})
+
+describe('events out of order after a reconnect', () => {
+  const fresh = () => initialState(sessionResponse())
+
+  it('an update for a round we never saw open is ignored rather than invented', () => {
+    expect(run(fresh(), events.roundUpdated()).round).toBeNull()
+  })
+
+  it('an extension or close for an unknown round changes nothing', () => {
+    const s = run(fresh(), events.roundExtended(closesAt), events.roundClosed('CONFIRMED', 'g8f6', 'Nf6'))
+    expect(s.round).toBeNull()
+  })
+
+  it('move.confirmed before game.state is kept, and the game catches up', () => {
+    const s = run(fresh(), events.moveConfirmed('e7e5', 'e5', AFTER_E4_E5), events.gameState(AFTER_E4_E5, ['e4', 'e5'], 'white'))
+    expect(s.lastConfirmed).toEqual({ san: 'e5', uci: 'e7e5' })
+    expect(s.game?.moveList).toEqual(['e4', 'e5'])
   })
 })

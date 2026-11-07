@@ -23,7 +23,7 @@ export function sessionResponse(over: { status?: string; game?: GetSessionRespon
       createdAt: '2026-11-07T10:00:00.000Z',
       endedAt: null,
     },
-    game: over.game === undefined ? { id: GAME_ID, platformGameId: 'abc12345', botColor: 'black', currentFen: START_FEN, status: 'ACTIVE' } : over.game,
+    game: over.game === undefined ? { id: GAME_ID, platformGameId: 'abc12345', botColor: 'black', currentFen: START_FEN, status: 'ACTIVE', moveList: [] } : over.game,
     round: over.round === undefined ? null : over.round,
   }
 }

@@ -14,7 +14,15 @@ export interface UseSessionEventsResult {
   rejection: string | null
 }
 
-type Overrides = Partial<Pick<ReconnectingSocketOptions, 'createSocket' | 'baseDelayMs' | 'maxDelayMs' | 'jitter' | 'random'>> & { url?: string }
+type Overrides = Partial<Pick<ReconnectingSocketOptions, 'createSocket' | 'baseDelayMs' | 'maxDelayMs' | 'jitter' | 'random'>> & {
+  url?: string
+  /**
+   * Called synchronously whenever the connection state changes, before any later event is delivered.
+   * Unlike the `connection` the hook returns (which updates on the next render), this lets a caller
+   * act at the exact moment the feed opens.
+   */
+  onConnectionChange?: (state: ConnectionState) => void
+}
 
 /**
  * Keeps a live connection to one session's event feed for as long as the component is mounted.
@@ -41,12 +49,15 @@ export function useSessionEvents(
       return
     }
     setRejection(null)
-    const { url, ...rest } = settings.current
+    const { url, onConnectionChange, ...rest } = settings.current
     const socket = new ReconnectingSocket({
       url: url ?? defaultSocketUrl(),
       sessionId,
       onEvent: (event) => handler.current(event),
-      onStateChange: setConnection,
+      onStateChange: (state) => {
+        setConnection(state)
+        onConnectionChange?.(state)
+      },
       onRejected: setRejection,
       ...rest,
     })

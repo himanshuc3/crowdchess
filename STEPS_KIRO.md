@@ -932,3 +932,43 @@ In `apps/web/src/dashboard/` (installed `react-chessboard` 5.12, which supports 
 - **Not seen in a browser** (the Chrome extension isn't connected here), so the layout, colours and animation are untested visually. Task 19 adds a mock backend that replays a round so the dashboard can be looked at without Lichess or YouTube.
 - On a page load mid-game, the REST response doesn't contain the move list or the candidates, so the move history and candidate list start empty until the next event. Task 19 extends the session endpoint to include them and refetches after a reconnect.
 - The dashboard currently holds its state in a component; Task 19 moves it into a shared store.
+
+---
+
+## Task 19: WebSocket Real-Time Integration
+
+### Steps Taken
+1. **The REST answer now carries live detail** (`GET /api/sessions/:id`, contract + `SessionsService`): `game.moveList` (standard notation, replayed from the last position Lichess reported; empty rather than wrong if the stored moves don't replay from the standard start) and, for the latest round, `candidates` (one per move, same order and shape as `round.updated`), `totalSubmissions` and `extended`. Without this, refetching after a reconnect would have erased the move list and candidates that events had built.
+2. **`dashboard/DashboardStore.tsx`**: one provider holds the dashboard state (`dashboardReducer`) and keeps it right. Whenever the feed opens (first connection and every reconnect) it fetches the session over REST and rebuilds the view from the answer. Events that arrive while that request is in flight are kept and replayed on top of the answer; a refresh superseded by a newer one is ignored; if a refresh fails the last known state stays and `resync` says so (with a retry). `useDashboard()` gives components the state, connection and resync status.
+3. **`dashboard/ConnectionAlert.tsx`**: an antd `Alert` only when something is wrong: "Connection lost, showing the last known state while we reconnect" (clears itself when back), "Live updates stopped" (signed out), the server's reason when it refuses the session, and "Could not refresh the dashboard" with Try again. Nothing is shown when all is well. `ConnectionBadge` still shows Live / Reconnecting.
+4. **Edge case: the streamer moves during a round.** The reducer remembers the position a round opened on (`fenAtOpen`). If `game.state` reports a different position while the round is open, the round is voided locally (status SKIPPED, candidates cleared) even if the server's `round.closed` is late or lost; a straggling `round.updated` for a voided round is ignored; the next `round.opened` starts clean. Clock-only or en-passant differences in the FEN don't count as a change.
+5. `useSessionEvents` takes an `onConnectionChange` callback, called synchronously when the connection state changes (see Debugging).
+6. **Mock backend for the demo** (`apps/web/scripts/mock-backend.ts`, `pnpm --filter @crowdchess/web mock:backend`): speaks the real REST and WebSocket protocol and plays a scripted game with real round lifecycles (viewers' support grows and shifts, round closes, the most supported move is played). `POST /__drop` cuts every WebSocket; `POST /__streamer-moves-early` moves the streamer mid-round. To watch it: `VITE_API_TARGET=http://localhost:3101 pnpm --filter @crowdchess/web dev`, open `http://localhost:3000/dashboard/550e8400-e29b-41d4-a716-446655440000`.
+7. Tests: store 16, reducer 29 (including full-REST starting state, the streamer-moves-early cases, out-of-order events), **8 integration tests against a real WebSocket server**, API +6 for the richer endpoint. Web 249, API 135.
+
+### CLI Commands Executed
+- `pnpm --filter @crowdchess/web add -D ws @types/ws tsx @crowdchess/chess@workspace:*`
+- `pnpm exec vitest run src/dashboard` (many times), `pnpm tsc --noEmit`
+- mutation checks (below)
+- the mock backend run with `ROUND_SECONDS=4`, driven by a Node client (events, REST mid-round, drop, early streamer move)
+- `pnpm turbo run build test --force` (three consecutive passes at the end)
+
+### What Was Verified
+- **All event types** are handled: `session.updated`, `round.opened/extended/updated/closed`, `game.state`, `move.confirmed`, `leaderboard.updated`.
+- **Integration (real `ws` server on localhost, real TCP):** a whole round with every component following (status, board, move list, timer, candidates re-ranking, Chosen, confirmed); a **dropped connection** (warning shown, reconnect, resubscribe, rebuild from the server: the game had moved on and the round had finished while away); the **whole server going down and coming back** on the same port; events arriving right after reconnecting applied on top of the refreshed state; **no reconnect loop when refused with 4401**; the streamer moving mid-round, with and without the server's own close event, and a straggler from the voided round ignored.
+- **Store:** fetch on open; rebuild after a reconnect keeps the candidates (they come from REST now); events during the refresh are replayed; a stale refresh answer is ignored; failure keeps the state and offers retry; no extra fetch while the connection stays open; leaving the page mid-refresh is silent.
+- **Mutation checks:** removing the replay fails 2 store tests; removing the supersede check fails 1; reverting the open-instant buffering (below) fails the new test.
+- **Mock backend** (client script): subscribed → `session.updated` → `round.opened` → 9 `round.updated` → `round.closed` CLOSED → SUBMITTING → CONFIRMED → `move.confirmed`; REST mid-round returned the move list and the candidates (`e5:3,c5:1`); `/__drop` reconnected a client; `/__streamer-moves-early` logged "the round is void".
+
+### Debugging Notes
+- **Real race found in the store (and fixed):** the event buffer only started in an effect *after* the connection reached "open". An event arriving between the subscription being confirmed and that effect was applied but not buffered, so the REST answer (computed earlier) that landed next overwrote it. Buffering now starts synchronously when the socket reports "open" (through the new `onConnectionChange`), and `refresh()` keeps whatever was already caught. A new test reproduces the gap deterministically by delivering the confirmation and an event in one batch; it fails on the old behaviour.
+- **jsdom's `WebSocket` is unusable under Node 26** ("must be an instance of Event": two different `Event` classes), so the integration tests use the `ws` client through the socket's injectable factory. Still real TCP to a real server; only the client class differs.
+- **The board redraws a tick after the state changes** (the library defers it), so assertions about pieces must `waitFor`; two of my own tests asserted too early and flaked.
+- **Load-related timeouts, not logic bugs:** the longest wizard test (typing through four steps), a 1000-case property test, a cold-start chess test, a 2-second real-timer API test and RTL's 1 s `waitFor` default all exceeded their limits when the whole workspace's tests ran at once. Raised the suite timeouts (web 20 s, game-core and chess 30 s, API 30 s) and RTL's `asyncUtilTimeout` to 5 s.
+- One shell command killed itself: `pkill -f "mock-backend"` matched its own command line. Using `pkill -f "[m]ock-backend.ts"` avoids it. A deliberately CPU-saturated stress run was started and then interrupted at the user's request; it is not part of the verification.
+
+### Learnings
+- Events have no sequence numbers, so the design is "REST is the truth after any gap; events are absolute state, replayed on top". That only works because the events are absolute (each carries the full new value) and the REST answer now carries the same detail.
+- The session endpoint recomputes the candidate list on every request. Fine for a dashboard that fetches on (re)connect; it would need caching if many clients polled it.
+- A custom start position would show an empty move list after a refresh (see step 1); standard chess is the only variant accepted anyway.
+- Visual check still outstanding (no browser extension): the mock backend is there so the page can be watched.

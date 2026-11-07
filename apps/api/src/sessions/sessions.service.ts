@@ -6,7 +6,8 @@ import {
   type GetSessionResponse,
   type SessionStatus,
 } from '@crowdchess/contracts'
-import { ConcurrentTransitionError, isTerminal, SessionStateService, type SessionEvent } from '@crowdchess/game-core'
+import { aggregateCandidates, ConcurrentTransitionError, isTerminal, SessionStateService, type SessionEvent } from '@crowdchess/game-core'
+import { replayMoves } from '@crowdchess/chess'
 import type { Game, Round, Session } from '@crowdchess/database'
 import { OrchestratorService } from '../orchestrator/orchestrator.service.js'
 import { PrismaService } from '../prisma/prisma.service.js'
@@ -47,8 +48,8 @@ export class SessionsService {
       : null
     return {
       session: toSessionDto(session),
-      game: game ? toGameDto(game) : null,
-      round: round ? toRoundDto(round) : null,
+      game: game ? { ...toGameDto(game), moveList: await this.moveList(game.id) } : null,
+      round: round ? await this.roundDto(round) : null,
     }
   }
 
@@ -67,6 +68,37 @@ export class SessionsService {
       } catch (err) {
         if (!(err instanceof ConcurrentTransitionError) || attempt >= 3) throw err
       }
+    }
+  }
+
+  /**
+   * The moves so far in standard notation, from the last position Lichess reported. Replayed from
+   * the standard starting position; if the stored moves don't replay (a custom start), it is empty
+   * rather than wrong.
+   */
+  private async moveList(gameId: string): Promise<string[]> {
+    const last = await this.prisma.gameEvent.findFirst({
+      where: { gameId, eventType: { in: ['GAME_FULL', 'GAME_STATE'] } },
+      orderBy: { createdAt: 'desc' },
+    })
+    const moves = (last?.payloadJson as { moves?: unknown } | null)?.moves
+    if (!Array.isArray(moves) || !moves.every((m) => typeof m === 'string')) return []
+    try {
+      return replayMoves(null, moves as string[]).san
+    } catch {
+      return []
+    }
+  }
+
+  private async roundDto(round: Round) {
+    const rows = await this.prisma.moveCandidate.findMany({ where: { roundId: round.id, valid: true }, orderBy: { createdAt: 'asc' } })
+    const candidates = aggregateCandidates(rows).map(({ candidateId, canonicalUci, san, submissionCount }) => ({ candidateId, canonicalUci, san, submissionCount }))
+    const json = round.resultJson
+    return {
+      ...toRoundDto(round),
+      extended: !!json && typeof json === 'object' && !Array.isArray(json) && json.extended === true,
+      candidates,
+      totalSubmissions: candidates.reduce((sum, c) => sum + c.submissionCount, 0),
     }
   }
 

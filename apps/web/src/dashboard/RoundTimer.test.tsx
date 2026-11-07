@@ -13,6 +13,7 @@ afterEach(() => vi.useRealTimers())
 const round = (over: Partial<RoundView> = {}): RoundView => ({
   id: 'r1',
   ply: 1,
+  fenAtOpen: null,
   status: 'OPEN',
   closesAt: new Date(NOW.getTime() + 20_000).toISOString(),
   extended: false,
