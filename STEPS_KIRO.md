@@ -1218,3 +1218,15 @@ pnpm turbo build test --force                                 # 22/22
 ### Known limits
 - No real streamer sign-in yet (development sign-in only); the stack runs `NODE_ENV=development` by default for that reason.
 - The API runs TypeScript through SWC rather than from compiled output (workspace packages export source), so the runtime image carries the whole install.
+
+---
+
+## Dev-environment functional test plan
+
+Written after Task 25 as `docs/DEV_TEST_PLAN.md`: the keys and accounts needed (table), one-time setup for a Lichess bot account (new account, `bot:play` token, irreversible upgrade) and for Google Cloud / YouTube (API enabled, OAuth consent in Testing mode with test users, Web-application client, redirect `http://localhost:3000/oauth/youtube`, a scheduled unlisted broadcast with chat), how to start the stack, and three levels of testing:
+
+- **L0 no keys**: the automated suites and demos.
+- **L1 real Lichess only**: sessions without a broadcast (the bot plays its own move), challenge, moves both ways, game end, pause/resume/stop (T-01…T-08).
+- **L2 real chat**: audience rounds, the three modes (T-10…T-23), outages and restart recovery (T-30…T-36), security spot checks (T-40…T-45).
+
+Plus SQL snippets to watch transitions, the move outbox and proposals, a symptom → cause troubleshooting table, cleanup, and an honest list of what only mocks have exercised so far.
