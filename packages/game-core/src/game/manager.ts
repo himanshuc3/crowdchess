@@ -14,6 +14,8 @@ import { InMemoryRoundTimer, type RoundTimer } from './timer.js'
 
 export const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
 export const DEFAULT_ROUND_DURATION_MS = 30_000
+/** How many times the audience is asked for one ply when Lichess keeps refusing the move. */
+export const MAX_ROUND_ATTEMPTS = 3
 
 /** Rounds in these statuses still need attention; at most one exists per game. */
 export const ACTIVE_ROUND_STATUSES: readonly RoundStatus[] = ['OPEN', 'CLOSED', 'SUBMITTING']
@@ -186,8 +188,9 @@ export class GameManager {
     if (turn !== game.botColor) throw new NotBotTurnError(gameId, turn)
 
     const ply = plyOf(game.currentFen)
-    const existing = await this.findOpenOrConflict(gameId, ply)
-    if (existing) return { round: existing, created: false }
+    const found = await this.findOpenOrConflict(gameId, ply)
+    if (found.round) return { round: found.round, created: false }
+    const attempt = found.nextAttempt
 
     const mode = options.mode ?? (game.session.mode as GameMode)
     const opensAt = this.now()
@@ -196,13 +199,13 @@ export class GameManager {
     let round: Round
     try {
       round = await this.prisma.round.create({
-        data: { gameId, ply, mode, status: 'OPEN', opensAt, closesAt },
+        data: { gameId, ply, attempt, mode, status: 'OPEN', opensAt, closesAt },
       })
     } catch (err) {
       if (isUniqueViolation(err)) {
         // Lost a race with another opener; if it opened the same round, that is our answer.
         const winner = await this.findOpenOrConflict(gameId, ply)
-        if (winner) return { round: winner, created: false }
+        if (winner.round) return { round: winner.round, created: false }
       }
       throw err
     }
@@ -450,19 +453,25 @@ export class GameManager {
    * openers, reading "any active round" first and "this ply" second can straddle the other's commit
    * and report an OPEN round of the same ply as a conflict.
    */
-  private async findOpenOrConflict(gameId: string, ply: number): Promise<Round | null> {
-    const sameDepth = await this.prisma.round.findUnique({ where: { gameId_ply: { gameId, ply } } })
-    if (sameDepth) {
-      if (sameDepth.status === 'OPEN') return sameDepth
-      throw new RoundConflictError(gameId, `Game ${gameId} already had a round for ply ${ply} (${sameDepth.status})`)
+  private async findOpenOrConflict(gameId: string, ply: number): Promise<{ round: Round | null; nextAttempt: number }> {
+    const latest = await this.prisma.round.findFirst({ where: { gameId, ply }, orderBy: { attempt: 'desc' } })
+    if (latest) {
+      if (latest.status === 'OPEN') return { round: latest, nextAttempt: latest.attempt }
+      // Only a move that Lichess refused earns the audience another go at the same ply.
+      if (!wasRejectedByLichess(latest)) {
+        throw new RoundConflictError(gameId, `Game ${gameId} already had a round for ply ${ply} (${latest.status})`)
+      }
+      if (latest.attempt >= MAX_ROUND_ATTEMPTS) {
+        throw new RoundConflictError(gameId, `Lichess refused ${latest.attempt} moves in a row for ply ${ply}`)
+      }
     }
     const active = await this.getActiveRound(gameId)
     if (active) {
       // (An opener that commits after the lookup above shows up here, on the same ply.)
-      if (active.ply === ply && active.status === 'OPEN') return active
+      if (active.ply === ply && active.status === 'OPEN') return { round: active, nextAttempt: active.attempt }
       throw new RoundConflictError(gameId, `Game ${gameId} already has a ${active.status} round for ply ${active.ply}`)
     }
-    return null
+    return { round: null, nextAttempt: (latest?.attempt ?? 0) + 1 }
   }
 
   private async finishRound(
@@ -510,6 +519,11 @@ export class GameManager {
       }
     }
   }
+}
+
+function wasRejectedByLichess(round: Round): boolean {
+  const json = round.resultJson
+  return round.status === 'SKIPPED' && !!json && typeof json === 'object' && !Array.isArray(json) && json.reason === 'LICHESS_REJECTED'
 }
 
 function wasExtended(round: Round): boolean {

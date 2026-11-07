@@ -18,6 +18,11 @@ export const control = {
   challenge: (id: string, challengerId = 'e2e_streamer') => control.post('/lichess/challenge', { id, challengerId }),
   streamerMoves: (gameId: string, uci: string) => control.post('/lichess/streamer-move', { gameId, uci }),
   finish: (gameId: string, status = 'resign', winner?: 'white' | 'black') => control.post('/lichess/finish', { gameId, status, winner }),
+  /** The next `count` requests to Lichess (matching `path`, a regex source) fail with `status`. */
+  lichessFails: (count: number, status = 503, path?: string) => control.post('/lichess/fail', { count, status, path }),
+  lichessDrops: () => control.post('/lichess/drop'),
+  youtubeFails: (count: number, status = 503, path?: string) => control.post('/youtube/fail', { count, status, path }),
+  endBroadcast: () => control.post('/youtube/end-chat'),
   say: (viewer: string, text: string, id?: string) => control.post('/youtube/say', { viewer, text, id }),
   state: () => control.get<State>('/state'),
   transitions: () => control.get<Transition[]>('/transitions'),

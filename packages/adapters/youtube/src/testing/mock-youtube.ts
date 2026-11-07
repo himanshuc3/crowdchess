@@ -161,6 +161,11 @@ export class MockYoutube {
     for (let i = 0; i < count; i++) this.failures.push({ status, ...options })
   }
 
+  /** Removes failures queued by `failNext` that have not fired yet. */
+  clearFailures(): void {
+    this.failures.length = 0
+  }
+
   private mustChat(id: string) {
     const chat = this.chats.get(id)
     if (!chat) throw new Error(`No mock chat ${id}`)

@@ -9,6 +9,7 @@ import {
 import { aggregateCandidates, ConcurrentTransitionError, isTerminal, ScoreService, SessionStateService, type SessionEvent } from '@crowdchess/game-core'
 import { replayMoves } from '@crowdchess/chess'
 import type { Game, Round, Session } from '@crowdchess/database'
+import { ResumeBlockedError } from '../orchestrator/game-loop.js'
 import { OrchestratorService } from '../orchestrator/orchestrator.service.js'
 import { PrismaService } from '../prisma/prisma.service.js'
 
@@ -107,7 +108,12 @@ export class SessionsService {
   /** Resumes a paused session; the orchestrator supplies whose turn it is. */
   async resume(userId: string, sessionId: string) {
     await this.findOwned(userId, sessionId)
-    await this.orchestrator.resume(sessionId)
+    try {
+      await this.orchestrator.resume(sessionId)
+    } catch (err) {
+      if (err instanceof ResumeBlockedError) throw new ConflictException(err.message)
+      throw err
+    }
     const updated = await this.findOwned(userId, sessionId)
     return { session: { id: updated.id, status: updated.status, mode: updated.mode as GameMode } }
   }

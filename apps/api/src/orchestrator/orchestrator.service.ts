@@ -13,6 +13,8 @@ export interface OrchestratorOptions {
   /** HTTP client tuning (tests turn retries down). */
   clientOptions?: Partial<Omit<LichessClientOptions, 'token'>>
   retryDelayMs?: number
+  /** Delay before reopening a Lichess game stream that gave up. */
+  streamRetryMs?: number
   /** YouTube chat ingestion tuning (tests use fast polling). */
   ingestion?: IngestionOptions
   /** Replace the Lichess adapter (tests). */
@@ -57,6 +59,7 @@ export class OrchestratorService implements OnApplicationBootstrap, OnModuleDest
       publish: (event) => bus.publish(event),
       logger: this.logger,
       retryDelayMs: options.retryDelayMs,
+      streamRetryMs: options.streamRetryMs,
       ingestion,
     })
   }

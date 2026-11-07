@@ -117,6 +117,8 @@ model Round {
   id            String    @id @default(uuid())
   gameId        String
   ply           Int
+  // Normally 1. Raised only when Lichess refused the previous attempt's move and the audience is asked again.
+  attempt       Int       @default(1)
   mode          String    // DEMOCRACY | BATTLE_ROYALE | CHAOS
   status        String    @default("PENDING") // RoundStatus enum
   opensAt       DateTime
@@ -131,7 +133,7 @@ model Round {
   moveCommand     MoveCommand?
 
   // Only one active round per game at a time (status guard enforced in app logic)
-  @@unique([gameId, ply])
+  @@unique([gameId, ply, attempt])
 }
 
 // ─── MoveCommand: Durable outbox entry for the move the bot must play ───

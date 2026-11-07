@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, type OnModuleDestroy } from '@nestjs/common'
 import {
   isTransient,
+  YoutubeChatEndedError,
   streamChat,
   type ChatMessage,
   type ChatStreamOptions,
@@ -54,6 +55,7 @@ export class ChatIngestionService implements ChatIngestionPort, OnModuleDestroy 
   private readonly logger = new Logger('ChatIngestion')
   private readonly runs = new Map<string, Run>()
   private readonly cache: RedisDedupCache
+  private readonly gaveUp: Array<(sessionId: string, info: { reason: string; ended: boolean }) => void> = []
   private readonly options: Required<Pick<IngestionOptions, 'maxRestarts' | 'restartBackoffMs' | 'publishIntervalMs'>> & IngestionOptions
 
   constructor(
@@ -66,6 +68,10 @@ export class ChatIngestionService implements ChatIngestionPort, OnModuleDestroy 
     const o = options.ingestion ?? {}
     this.cache = new RedisDedupCache(redis.client, o.dedupPrefix)
     this.options = { maxRestarts: 8, restartBackoffMs: 2_000, publishIntervalMs: 250, ...o }
+  }
+
+  onGaveUp(handler: (sessionId: string, info: { reason: string; ended: boolean }) => void): void {
+    this.gaveUp.push(handler)
   }
 
   isActive(sessionId: string): boolean {
@@ -149,8 +155,10 @@ export class ChatIngestionService implements ChatIngestionPort, OnModuleDestroy 
         if (run.abort.signal.aborted) return
         firstStream = false
         if (!isTransient(err) || ++restarts > this.options.maxRestarts) {
-          this.logger.warn(`Session ${run.sessionId}: stopped following YouTube chat: ${(err as Error).message}`)
+          const reason = (err as Error).message
+          this.logger.warn(`Session ${run.sessionId}: stopped following YouTube chat: ${reason}`)
           this.stop(run.sessionId)
+          for (const handler of this.gaveUp) handler(run.sessionId, { reason, ended: err instanceof YoutubeChatEndedError })
           return
         }
         const delay = Math.min(30_000, this.options.restartBackoffMs * 2 ** (restarts - 1))

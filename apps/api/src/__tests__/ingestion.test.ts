@@ -272,7 +272,7 @@ describe('ingestion lifecycle', () => {
     expect(ingestion.isActive(finished)).toBe(false)
   })
 
-  it('keeps the game going when the broadcast ends: later rounds just use the bot’s move', async () => {
+  it('stops the session when the broadcast ends, since there is no audience left to play', async () => {
     const s = await signIn(await startApp())
     const sessionId = await createSession(s)
     await request(s.app.url).post(`/api/sessions/${sessionId}/start`).set(s.auth).expect(200)
@@ -282,14 +282,9 @@ describe('ingestion lifecycle', () => {
     await waitForStatus(s, sessionId, 'STREAMER_TURN')
 
     youtube.endChat(CHAT)
-    const ingestion = s.app.app.get(ChatIngestionService)
-    await vi.waitFor(() => expect(ingestion.isActive(sessionId)).toBe(false))
-
-    const started = Date.now()
-    lichess.playStreamerMove('game1', 'e2e4')
-    await vi.waitFor(() => expect(lichess.botMoves).toEqual(['game1:e7e5']), { timeout: 3000 })
-    expect(Date.now() - started).toBeLessThan(900) // no voting window without a chat
-    await waitForStatus(s, sessionId, 'STREAMER_TURN')
+    await waitForStatus(s, sessionId, 'ABORTED')
+    expect(s.app.app.get(ChatIngestionService).isActive(sessionId)).toBe(false)
+    await vi.waitFor(() => expect(lichess.botMoves).toEqual([]), { timeout: 500 })
   })
 
   it('recovers when YouTube drops the connection: reopens the stream and keeps accepting submissions', async () => {
@@ -308,14 +303,29 @@ describe('ingestion lifecycle', () => {
     expect(s.app.app.get(ChatIngestionService).isActive(sessionId)).toBe(true)
   })
 
-  it('gives up on a chat that keeps failing, without taking the game down', async () => {
+  it('pauses (rather than letting the bot play alone) when the chat keeps failing', async () => {
     const s = await signIn(await startApp({ maxRestarts: 1 }))
     const sessionId = await createSession(s)
     await request(s.app.url).post(`/api/sessions/${sessionId}/start`).set(s.auth).expect(200)
     await waitForStatus(s, sessionId, 'WAITING_FOR_LICHESS_CHALLENGE')
     youtube.failNext(100, 503, { path: /liveChat/ })
     await vi.waitFor(() => expect(s.app.app.get(ChatIngestionService).isActive(sessionId)).toBe(false), { timeout: 3000 })
+    await waitForStatus(s, sessionId, 'PAUSED')
+    const transition = await prisma(s).sessionTransition.findFirstOrThrow({ where: { sessionId, event: 'PAUSE' } })
+    expect(transition.reason).toMatch(/lost the YouTube chat/)
+
+    // Resuming while YouTube cannot be reached is refused, with the reason.
+    youtube.clearFailures()
+    youtube.failNext(20, 503, { path: /liveBroadcasts/ })
+    const refused = await request(s.app.url).post(`/api/sessions/${sessionId}/resume`).set(s.auth)
+    expect(refused.status).toBe(409)
+    expect(await statusOf(s, sessionId)).toBe('PAUSED')
+
+    // Once YouTube works again, resume reattaches the chat and carries on.
+    youtube.clearFailures()
+    await request(s.app.url).post(`/api/sessions/${sessionId}/resume`).set(s.auth).expect(200)
     expect(await statusOf(s, sessionId)).toBe('WAITING_FOR_LICHESS_CHALLENGE')
+    expect(s.app.app.get(ChatIngestionService).isActive(sessionId)).toBe(true)
   })
 })
 

@@ -1089,3 +1089,51 @@ Not part of this task: steps 1-7 are Democracy. Battle Royale and Chaos are Task
 - Randomness can't be asserted exactly in a browser test, so AC-07 is checked by what must hold for any draw (membership, the shown odds, once only), while the exact draw-to-move mapping is tested with injected random sources.
 - The odds shown on the dashboard come from the same function the strategy uses, so what viewers are told and what happens can't drift apart.
 - The cap is a constant (3), not a setting. If streamers need to change it, it is one new field.
+
+---
+
+## Task 23: Reliability & Error Handling (AC-10)
+
+### Audit first
+Before writing code I traced each failure the plan lists. Already handled: Lichess stream reconnect with backoff (each reconnect starts with `gameFull`, which `reconcile` turns into the truth), the durable `MoveCommand` outbox, restart recovery (`GameLoop.recover`), transient send retry, YouTube chat restarts with backoff. Real gaps found:
+1. A Lichess game stream that gave up **failed** the session.
+2. A move refused by Lichess skipped the round, but `Round` is unique on `(gameId, ply)`, so a new round could never open: the bot was stuck on its turn.
+3. When YouTube chat gave up, the game carried on with 1-second rounds, i.e. the bot playing alone.
+4. A resend after an ambiguous timeout could be refused ("not your turn") and treated as a real refusal even though the first attempt had landed.
+5. Resuming did not insist on the chat being available.
+
+### Changes
+- **Schema**: `Round.attempt` (default 1); unique is now `(gameId, ply, attempt)`. Migration `20261107120000_round_attempt` (written by hand, applied with `prisma migrate deploy`; `migrate dev` hangs non-interactively).
+- **GameManager**: a ply gets a new attempt only if the previous one was skipped with `LICHESS_REJECTED`, up to `MAX_ROUND_ATTEMPTS = 3`. Any other skip still conflicts (one ply, one round).
+- **GameLoop**:
+  - rejection → `MOVE_REJECTED`, then reconcile reopens a fresh round if it is still the bot's turn; on the 3rd refusal → `FAIL` (needs a person);
+  - before treating a refusal as real, re-read the outbox: if the command is no longer PENDING the game already moved on;
+  - `followGame` loops: adapter gave up → `PAUSE` and reopen the stream every `streamRetryMs` (reconcile records the game meanwhile; streamer presses Resume); auth/not-found → `FAIL`;
+  - `onChatLost`: YouTube gave up → `PAUSE` ("fix the connection, then resume"); broadcast ended → `ABORT`;
+  - `resume` re-attaches the chat first and throws `ResumeBlockedError` (HTTP 409 with the reason) if it cannot.
+- **ChatIngestionService**: `onGaveUp` hook, `ended` true for `YoutubeChatEndedError`.
+- **Test tooling**: `MockYoutube.clearFailures`; e2e harness control routes `/lichess/fail`, `/lichess/drop`, `/youtube/fail`, `/youtube/end-chat`, with quick retry timings.
+
+### Tests added/changed
+- game-core: 3 manager tests (reopen after refusal, cap at 3, no reopen for other skips).
+- api: refusal now asks again (2 rounds, FAILED+CONFIRMED commands, one move on the board); 3 refusals → FAILED; Lichess stream gives up → PAUSED → game recorded while paused → resume plays on; chat failure → PAUSED, resume refused (409) then works; broadcast end → ABORTED.
+- Playwright `reliability.spec.ts` (AC-10): Lichess drop + first two sends fail → exactly one move; YouTube chat lost → Paused, bot did not play alone; broadcast ends → Stopped, streams released.
+
+### Commands
+```
+pnpm --filter @crowdchess/game-core test
+pnpm --filter @crowdchess/api test
+pnpm e2e                                   # 11 tests
+pnpm --filter @crowdchess/api demo:reliability
+pnpm turbo build test --force              # 22/22
+```
+
+### Debugging notes
+- First e2e failure was the test, not the code: round length 3 is below the wizard's minimum of 5, so "Create and start" never enabled.
+- First ingestion test attempt expected resume to be refused while chat requests failed, but attaching only needs `liveBroadcasts`; the chat failing later pauses again. The refusal case is now `liveBroadcasts` failing.
+- `pkill -f "playwright test"` killed its own shell (exit 144) — don't match on a string the command itself contains.
+- The dev database needed `prisma migrate deploy` before the demo.
+
+### Learnings
+- "Reopen" is a data-model question: the uniqueness that guaranteed one move per ply had to learn about a legitimate retry.
+- A game that continues without its audience is worse than a pause; make the human decide.

@@ -13,6 +13,10 @@
 //   POST /control/lichess/finish        { gameId, status, winner }
 //   POST /control/youtube/code          a one-time authorization code, as Google would issue
 //   POST /control/youtube/say           { text, viewer, id? }
+//   POST /control/lichess/fail          { count, status, path? }  the next requests to Lichess fail (path: a regex source)
+//   POST /control/lichess/drop          close every open Lichess stream, as a network drop would
+//   POST /control/youtube/fail          { count, status, path? }  the next YouTube API requests fail
+//   POST /control/youtube/end-chat      the broadcast ends
 //
 // It must be its own process: the API needs the SWC loader for decorator metadata, which test runners
 // like Playwright do not provide.
@@ -84,7 +88,12 @@ const app = await createApp({
   logLevel: 'warn',
   eventChannel: `e2e:events:${randomBytes(4).toString('hex')}`,
   corsOrigins: [`http://localhost:${WEB_PORT}`],
-  orchestrator: { ingestion: { stream: { minIntervalMs: 100 }, publishIntervalMs: 100 } },
+  // Quick give-up and retry timings, so the outage scenarios play out in seconds.
+  orchestrator: {
+    retryDelayMs: 300,
+    streamRetryMs: 300,
+    ingestion: { stream: { minIntervalMs: 100, maxConsecutiveFailures: 2, backoff: { baseMs: 20, maxMs: 50 } }, maxRestarts: 2, restartBackoffMs: 100, publishIntervalMs: 100 },
+  },
 })
 await app.listen(API_PORT, '127.0.0.1')
 const db = app.get(PrismaService)
@@ -171,6 +180,23 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         lichess.finishGame(gameId, status, winner)
         return send(200, { ok: true })
       }
+
+      case 'POST /control/lichess/fail': {
+        const { count = 1, status = 503, path } = await readJson(req)
+        lichess.failNext(count, status, path ? { path: new RegExp(path) } : {})
+        return send(200, { ok: true })
+      }
+      case 'POST /control/lichess/drop':
+        lichess.dropStreams()
+        return send(200, { ok: true })
+      case 'POST /control/youtube/fail': {
+        const { count = 1, status = 503, path } = await readJson(req)
+        youtube.failNext(count, status, path ? { path: new RegExp(path) } : {})
+        return send(200, { ok: true })
+      }
+      case 'POST /control/youtube/end-chat':
+        youtube.endChat('chat-live1')
+        return send(200, { ok: true })
 
       case 'POST /control/youtube/code':
         return send(200, { code: youtube.issueCode() })

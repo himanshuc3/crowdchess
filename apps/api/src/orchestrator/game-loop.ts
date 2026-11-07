@@ -1,6 +1,7 @@
 import {
   isFinishedStatus,
   LichessAuthError,
+  LichessError,
   LichessNotFoundError,
   LichessRequestError,
   type GameAdapter,
@@ -19,6 +20,7 @@ import {
   GameManager,
   InvalidTransitionError,
   isTerminal,
+  MAX_ROUND_ATTEMPTS,
   MoveOutbox,
   RoundConflictError,
   ScoreService,
@@ -44,6 +46,19 @@ export interface ChatIngestionPort {
   isActive(sessionId: string): boolean
   /** Publishes any candidate changes not yet sent to dashboards (called just before a round closes). */
   flush(sessionId: string): Promise<void>
+  /**
+   * Registers a handler for when following the chat ended without anyone asking (the broadcast
+   * finished, access was revoked, or YouTube kept failing). `ended` is true if the broadcast is over.
+   */
+  onGaveUp?(handler: (sessionId: string, info: { reason: string; ended: boolean }) => void): void
+}
+
+/** Resuming is not possible right now; the message says why and what to do. */
+export class ResumeBlockedError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ResumeBlockedError'
+  }
 }
 
 export interface GameLoopDeps {
@@ -59,6 +74,8 @@ export interface GameLoopDeps {
   logger: LoopLogger
   /** How long to wait before re-sending a move after a transient failure. */
   retryDelayMs?: number
+  /** How long to wait before reopening a Lichess game stream that gave up. */
+  streamRetryMs?: number
   /** Absent when YouTube chat is not available; rounds then close immediately with the bot's move. */
   ingestion?: ChatIngestionPort
 }
@@ -105,7 +122,11 @@ export class GameLoop {
   private incoming?: Promise<void>
   private botId?: string
 
-  constructor(private readonly deps: GameLoopDeps) {}
+  constructor(private readonly deps: GameLoopDeps) {
+    deps.ingestion?.onGaveUp?.((sessionId, info) => {
+      void this.onChatLost(sessionId, info).catch((err: Error) => deps.logger.error(`Session ${sessionId}: ${err.message}`))
+    })
+  }
 
   // ─── Lifecycle ───
 
@@ -159,6 +180,23 @@ export class GameLoop {
     this.deps.ingestion?.stop(sessionId)
   }
 
+  /**
+   * The YouTube chat is gone and could not be brought back. A game that carries on without its
+   * audience would just be the bot playing alone, so the session is paused and the streamer decides:
+   * resume once the chat works again, or stop. If the broadcast itself has ended there is nothing
+   * to come back to, so the session is stopped.
+   */
+  async onChatLost(sessionId: string, info: { reason: string; ended: boolean }): Promise<void> {
+    const { logger } = this.deps
+    if (info.ended) {
+      logger.warn(`Session ${sessionId}: the broadcast ended; stopping the session`)
+      await this.apply(sessionId, { type: 'ABORT' }, `the YouTube broadcast ended (${info.reason})`)
+    } else {
+      logger.warn(`Session ${sessionId}: lost the YouTube chat; pausing until the streamer resumes`)
+      await this.apply(sessionId, { type: 'PAUSE' }, `lost the YouTube chat: ${info.reason}. Fix the connection, then resume.`)
+    }
+  }
+
   /** The session was aborted or failed: stop following its game and end the game on Lichess. */
   async onSessionEnded(sessionId: string, reason: string): Promise<void> {
     const run = this.runs.get(sessionId)
@@ -188,6 +226,14 @@ export class GameLoop {
   /** Resumes a paused session, telling the state machine whose turn it is. */
   async resume(sessionId: string): Promise<void> {
     const status = await this.deps.state.getState(sessionId)
+    // The audience comes first: resuming without the chat would leave the bot playing alone.
+    const { ingestion } = this.deps
+    const wantsChat = status.status === 'PAUSED' && status.pausedFrom !== null && status.pausedFrom !== 'CONNECTING_YOUTUBE'
+    const broadcast = wantsChat ? (await this.deps.prisma.session.findUnique({ where: { id: sessionId }, select: { youtubeBroadcastId: true } }))?.youtubeBroadcastId : null
+    if (broadcast && ingestion && !ingestion.isActive(sessionId)) {
+      const attached = await ingestion.start(sessionId)
+      if (!attached.ok) throw new ResumeBlockedError(`The YouTube chat is not available yet: ${attached.reason}`)
+    }
     const game = await this.deps.prisma.game.findFirst({ where: { sessionId, status: 'ACTIVE' } })
     const inGame = status.pausedFrom !== null && ['GAME_READY', 'STREAMER_TURN', 'AUDIENCE_TURN', 'MOVE_SUBMITTING'].includes(status.pausedFrom)
     if (inGame && game) {
@@ -195,10 +241,6 @@ export class GameLoop {
       await this.deps.state.apply(sessionId, { type: 'RESUME', turn: botTurn ? 'AUDIENCE' : 'STREAMER' }, 'streamer pressed Resume')
     } else {
       await this.deps.state.apply(sessionId, { type: 'RESUME' }, 'streamer pressed Resume')
-    }
-    if (inGame && this.deps.ingestion) {
-      const resumed = await this.deps.ingestion.start(sessionId)
-      if (!resumed.ok) this.deps.logger.warn(`Session ${sessionId}: chat did not reattach after resume: ${resumed.reason}`)
     }
     const run = this.runs.get(sessionId)
     if (run?.last) {
@@ -329,17 +371,35 @@ export class GameLoop {
     return run.queue
   }
 
+  /**
+   * Follows the game until it is over. The adapter already reconnects with backoff (each reconnect
+   * begins with a fresh `gameFull`, which `reconcile` turns back into the truth). If it gives up
+   * the session is paused, since nobody can tell what Lichess is doing, and the stream is reopened
+   * at a slower pace until it works again (or the session ends). Revoked access or a vanished game
+   * cannot be fixed by waiting, so those fail the session.
+   */
   private async followGame(run: GameRun): Promise<void> {
     const { adapter, logger } = this.deps
     try {
-      for await (const event of adapter!.streamGame(run.lichessGameId, run.abort.signal)) {
-        await this.enqueue(run, () => this.onGameEvent(run, event))
-        if (run.stopped) break
-      }
-    } catch (err) {
-      if (!run.abort.signal.aborted) {
-        logger.error(`Game stream for ${run.lichessGameId} failed: ${(err as Error).message}`)
-        await this.apply(run.sessionId, { type: 'FAIL' }, `lost the Lichess game stream: ${(err as Error).message}`)
+      while (!run.stopped) {
+        try {
+          for await (const event of adapter!.streamGame(run.lichessGameId, run.abort.signal)) {
+            await this.enqueue(run, () => this.onGameEvent(run, event))
+            if (run.stopped) break
+          }
+          return // the game is over, or we were stopped
+        } catch (err) {
+          if (run.abort.signal.aborted) return
+          const message = (err as Error).message
+          if (err instanceof LichessAuthError || err instanceof LichessNotFoundError || !(err instanceof LichessError)) {
+            logger.error(`Game stream for ${run.lichessGameId} failed for good: ${message}`)
+            await this.apply(run.sessionId, { type: 'FAIL' }, `lost the Lichess game stream: ${message}`)
+            return
+          }
+          logger.warn(`Game stream for ${run.lichessGameId} gave up (${message}); pausing and trying again`)
+          await this.apply(run.sessionId, { type: 'PAUSE' }, `lost the connection to Lichess: ${message}. Waiting for it to come back.`)
+          await sleep(this.deps.streamRetryMs ?? 10_000, run.abort.signal)
+        }
       }
     } finally {
       this.stopRun(run)
@@ -587,10 +647,26 @@ export class GameLoop {
       const message = (err as Error).message
       if (err instanceof LichessRequestError) {
         // Lichess refused the move (illegal, or not our turn): it will not succeed on retry.
+        // A refusal can be the answer to a resend of a move that had in fact gone through (our first
+        // attempt timed out, the stream has since shown it). Only a command still waiting is really refused.
+        if ((await outbox.get(roundId))?.status !== 'PENDING') {
+          logger.log(`Game ${run.lichessGameId}: ${command.uci} was refused, but the game already moved on`)
+          return
+        }
         logger.warn(`Game ${run.lichessGameId}: Lichess rejected ${command.uci}: ${message}`)
         await outbox.markFailed(roundId, message)
-        await manager.skipRound(roundId, 'LICHESS_REJECTED')
+        const rejected = await manager.skipRound(roundId, 'LICHESS_REJECTED')
+        if (rejected.attempt >= MAX_ROUND_ATTEMPTS) {
+          // Asking the audience again would only get the same refusal. A person has to look.
+          await this.apply(run.sessionId, { type: 'FAIL' }, `Lichess refused ${rejected.attempt} moves in a row (last: ${command.uci}: ${message})`)
+          return
+        }
         await this.apply(run.sessionId, { type: 'MOVE_REJECTED' }, `Lichess rejected ${command.uci}: ${message}`)
+        // Still the bot's turn: reconcile with Lichess, which opens a fresh round if that is still so.
+        if (run.last) {
+          const snapshot = run.last
+          void this.enqueue(run, () => this.reconcile(run, snapshot))
+        }
       } else if (err instanceof LichessAuthError || err instanceof LichessNotFoundError) {
         logger.error(`Game ${run.lichessGameId}: cannot send move: ${message}`)
         await outbox.markFailed(roundId, message)
@@ -676,4 +752,18 @@ export class GameLoop {
       throw err
     }
   }
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve()
+    const done = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    timer.unref?.()
+    signal.addEventListener('abort', done, { once: true })
+  })
 }

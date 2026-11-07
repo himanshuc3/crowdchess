@@ -220,7 +220,7 @@ describe('sending the move', () => {
     expect(commands[0].attempts).toBe(3)
   })
 
-  it('records a refusal from Lichess and does not retry or send a second move', async () => {
+  it('records a refusal from Lichess, does not resend it, and asks again for the same ply', async () => {
     const app = await startApp()
     const token = await signIn(app)
     const sessionId = await createSession(app, token)
@@ -232,16 +232,33 @@ describe('sending the move', () => {
 
     const prisma = app.app.get(PrismaService)
     const game = await dbGame(app, sessionId)
-    await vi.waitFor(async () => {
-      expect(await prisma.moveCommand.findFirstOrThrow({ where: { gameId: game.id } })).toMatchObject({ status: 'FAILED' })
-    }, { timeout: 4000 })
-    await new Promise((r) => setTimeout(r, 250))
+    // The refused attempt is on record; a second round for the same ply then plays a move.
+    await vi.waitFor(async () => expect(mock.botMoves).toHaveLength(1), { timeout: 4000 })
+    await waitForStatus(app, token, sessionId, 'STREAMER_TURN')
 
+    const rounds = await prisma.round.findMany({ where: { gameId: game.id }, orderBy: { attempt: 'asc' } })
+    expect(rounds.map((r) => [r.ply, r.attempt, r.status])).toEqual([[1, 1, 'SKIPPED'], [1, 2, 'CONFIRMED']])
+    const commands = await prisma.moveCommand.findMany({ where: { gameId: game.id }, orderBy: { createdAt: 'asc' } })
+    expect(commands.map((c) => c.status)).toEqual(['FAILED', 'CONFIRMED'])
+    await new Promise((r) => setTimeout(r, 250))
+    expect(mock.botMoves).toHaveLength(1) // exactly one move reached the board
+  })
+
+  it('fails the session, for a person to look at, when Lichess keeps refusing', async () => {
+    const app = await startApp()
+    const token = await signIn(app)
+    const sessionId = await createSession(app, token)
+    await startGame(app, token, sessionId)
+    await waitForStatus(app, token, sessionId, 'STREAMER_TURN')
+
+    mock.failNext(10, 400, { path: /\/move\// })
+    mock.playStreamerMove('game1', 'e2e4')
+
+    await waitForStatus(app, token, sessionId, 'FAILED')
+    const prisma = app.app.get(PrismaService)
+    const game = await dbGame(app, sessionId)
+    expect(await prisma.round.count({ where: { gameId: game.id, status: 'SKIPPED' } })).toBe(3)
     expect(mock.botMoves).toEqual([])
-    const round = await prisma.round.findFirstOrThrow({ where: { gameId: game.id } })
-    expect(round.status).toBe('SKIPPED')
-    expect(await statusOf(app, token, sessionId)).toBe('AUDIENCE_TURN') // MOVE_REJECTED: still the bot's turn
-    expect(await prisma.round.count({ where: { gameId: game.id } })).toBe(1)
   })
 })
 
@@ -403,5 +420,42 @@ describe('without a Lichess token', () => {
     const sessionId = await createSession(app, token)
     await request(app.url).post(`/api/sessions/${sessionId}/start`).set('Authorization', `Bearer ${token}`).expect(200)
     await waitForStatus(app, token, sessionId, 'WAITING_FOR_LICHESS_CHALLENGE')
+  })
+})
+
+describe('losing the Lichess game stream', () => {
+  it('pauses when the stream gives up, keeps recording once it is back, and plays on after a resume', async () => {
+    const app = await startTestApp({
+      config: testConfig({ LICHESS_BOT_TOKEN: mock.token, LICHESS_BASE_URL: mock.url }),
+      orchestrator: {
+        retryDelayMs: 50,
+        streamRetryMs: 100,
+        clientOptions: { maxRetries: 0 },
+        adapterOptions: { maxReconnects: 1, backoff: { baseMs: 5, maxMs: 10, jitter: 0 } },
+      },
+    })
+    apps.push(app)
+    const token = await signIn(app)
+    const sessionId = await createSession(app, token)
+    await startGame(app, token, sessionId)
+    await waitForStatus(app, token, sessionId, 'STREAMER_TURN')
+
+    // Lichess is unreachable for the game stream: more failures than the adapter will retry through.
+    mock.failNext(3, 503, { path: /\/api\/bot\/game\/stream\// })
+    mock.dropStreams()
+    await waitForStatus(app, token, sessionId, 'PAUSED')
+    const prisma = app.app.get(PrismaService)
+    expect((await prisma.sessionTransition.findFirstOrThrow({ where: { sessionId, event: 'PAUSE' } })).reason).toMatch(/connection to Lichess/)
+
+    // The streamer moved while we were blind. The reopened stream brings it in, but a paused session does not answer.
+    mock.playStreamerMove('game1', 'e2e4')
+    const game = await dbGame(app, sessionId)
+    await vi.waitFor(async () => expect((await prisma.game.findUniqueOrThrow({ where: { id: game.id } })).currentFen).toContain('4P3'), { timeout: 4000 })
+    await new Promise((r) => setTimeout(r, 200))
+    expect(mock.botMoves).toEqual([])
+
+    await request(app.url).post(`/api/sessions/${sessionId}/resume`).set('Authorization', `Bearer ${token}`).expect(200)
+    await vi.waitFor(() => expect(mock.botMoves).toHaveLength(1), { timeout: 4000 })
+    await waitForStatus(app, token, sessionId, 'STREAMER_TURN')
   })
 })

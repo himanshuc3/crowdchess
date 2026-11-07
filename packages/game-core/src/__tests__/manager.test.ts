@@ -7,6 +7,7 @@ import {
   GameManager,
   GameNotActiveError,
   InvalidRoundStateError,
+  MAX_ROUND_ATTEMPTS,
   NotBotTurnError,
   RoundConflictError,
   START_FEN,
@@ -129,6 +130,37 @@ describe('openRound', () => {
     const { game } = await newGame()
     const { round } = await manager.openRound(game.id)
     await manager.skipRound(round.id, 'test')
+    await expect(manager.openRound(game.id)).rejects.toThrow(RoundConflictError)
+  })
+
+  it('asks the audience again for the same ply after Lichess refused the move, as a new attempt', async () => {
+    const { game } = await newGame()
+    const first = (await manager.openRound(game.id)).round
+    await manager.skipRound(first.id, 'LICHESS_REJECTED')
+
+    const { round: second, created } = await manager.openRound(game.id)
+    expect(created).toBe(true)
+    expect(second).toMatchObject({ ply: 1, attempt: 2, status: 'OPEN' })
+    expect(second.id).not.toBe(first.id)
+
+    // And opening again while that attempt is open is still a no-op.
+    expect((await manager.openRound(game.id)).round.id).toBe(second.id)
+  })
+
+  it(`stops asking after ${MAX_ROUND_ATTEMPTS} refused attempts`, async () => {
+    const { game } = await newGame()
+    for (let i = 1; i <= MAX_ROUND_ATTEMPTS; i++) {
+      const { round } = await manager.openRound(game.id)
+      expect(round.attempt).toBe(i)
+      await manager.skipRound(round.id, 'LICHESS_REJECTED')
+    }
+    await expect(manager.openRound(game.id)).rejects.toThrow(/refused 3 moves/)
+  })
+
+  it('does not reopen a ply whose round was skipped for another reason', async () => {
+    const { game } = await newGame()
+    const { round } = await manager.openRound(game.id)
+    await manager.skipRound(round.id, 'POSITION_CHANGED')
     await expect(manager.openRound(game.id)).rejects.toThrow(RoundConflictError)
   })
 })
