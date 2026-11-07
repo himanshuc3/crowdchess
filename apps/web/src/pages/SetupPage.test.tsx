@@ -60,7 +60,7 @@ describe('the setup flow', () => {
     await next()
 
     // 3. mode
-    expect(await screen.findByRole('radio', { name: /Democracy/ })).toBeChecked()
+    expect(await screen.findByRole('radio', { name: /^Democracy/ })).toBeChecked()
     expect(currentStep()).toBe('Pick a mode')
     await userEvent.type(screen.getByLabelText('Your Lichess username'), 'magnus_c')
     await next()

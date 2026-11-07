@@ -25,6 +25,12 @@ describe('SessionCreate', () => {
     expect(calls).toHaveLength(0)
   })
 
+  it('names the chosen mode in the summary', () => {
+    stubApi({})
+    renderWithProviders(<SessionCreate config={{ ...config, mode: 'BATTLE_ROYALE' }} broadcast={null} onBack={vi.fn()} onDone={vi.fn()} />)
+    expect(screen.getByText('Battle Royale')).toBeInTheDocument()
+  })
+
   it('says plainly when there is no broadcast', () => {
     stubApi({})
     renderWithProviders(<SessionCreate config={config} broadcast={null} onBack={vi.fn()} onDone={vi.fn()} />)

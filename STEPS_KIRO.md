@@ -1012,3 +1012,44 @@ Not part of this task: steps 1-7 are Democracy. Battle Royale and Chaos are Task
 - Run with `pnpm e2e`; it needs Google Chrome, PostgreSQL and Redis (`docker compose up -d`), takes about a minute, and is kept out of `turbo test` on purpose (its `test` script just says how to run it).
 - A viewer's message that arrives in the moments between the streamer's move and the round opening is dropped, because there is nothing to answer yet. That is deliberate (it is how stale answers are refused) but it means viewers who type instantly after the streamer moves will occasionally miss the round. The dashboard shows the countdown only once the round is open.
 - Only the *outside* world is mocked. A genuine run against Lichess and YouTube needs real credentials and has not been done.
+
+---
+
+## Task 21: Battle Royale Mode
+
+### Steps Taken
+1. **`packages/modes/src/battle-royale.ts`:** `createBattleRoyaleStrategy` chooses the move exactly as Democracy does (the move most viewers proposed, ties by the session's tie-break); `POINTS_PER_WIN = 10`; `scoreRound(backers)` returns one 10-point award per **distinct** viewer backing the played move and never for CrowdChess's own `bot:` fallback moves; `rankScores` orders the scores and numbers them, equal points sharing a rank (1, 2, 2, 4) with a stable order. `createStrategy` now returns it for `BATTLE_ROYALE`.
+2. **`packages/game-core/src/game/scores.ts`:** `ScoreService.awardRound(roundId)` runs once Lichess has confirmed the move. In one transaction, under the same per-round advisory lock the candidate pipeline uses, it finds the viewers whose current proposal is the played move, adds their points to the `Score` table (their latest chat name wins, an unknown name never erases a known one), and records `scored: true` plus who was paid on the round. A second call, a restart or a race returns nothing and pays nothing. It does nothing for other modes, for rounds that are not confirmed (so they can be paid later), skipped or unknown rounds. `leaderboard(sessionId)` returns the ranked top 10. No schema change was needed.
+3. **Game loop:** after a confirmed move it awards the round and publishes `leaderboard.updated` (only when someone scored). If recording the points fails, the game carries on and the round is retried at the next reconcile.
+4. **REST:** `GET /api/sessions/:id` now includes `leaderboard`, so a dashboard that reloads or reconnects gets the standings.
+5. **Dashboard:** a `Leaderboard` card (rank, viewer, points; an explanation when empty) shown in Battle Royale only; the how-to-play text explains the 10 points and that each viewer scores once per round. The setup wizard offers Battle Royale (Chaos stays unavailable until Task 22).
+6. **Farming:** a viewer scores once per round however many times or ways they proposed the move (they hold one live proposal), a viewer who left the winning move before the round closed scores nothing, and the bot's fallback moves score nobody.
+7. Tests: modes 16 new (scoring, ranking, properties), `ScoreService` 15 integration tests (PostgreSQL), API 6 end-to-end tests with mock Lichess and YouTube, web 16 new, Playwright 2 new. Demo: `pnpm --filter @crowdchess/api demo:battle-royale`.
+
+### CLI Commands Executed
+- `pnpm exec vitest run` in modes, game-core, api, web; `pnpm exec playwright test` in `apps/e2e` (many times; two consecutive passes of all 6 at the end)
+- mutation checks (below)
+- `JWT_SECRET=… ENCRYPTION_KEY=… pnpm --filter @crowdchess/api demo:battle-royale`
+- `pnpm turbo run build test --force` (twice)
+
+### What Was Verified
+- **Scoring (AC-06):** viewers who proposed the played move each get 10 and nobody else; totals add up across rounds (alice 10 → 20 → 30; bob and carol shift; a new viewer enters); ranks re-order and ties share a rank; a viewer who switched to the winning move scores, one who switched away does not; the same viewer proposing the move several ways scores once; a round played with the bot's own fallback scores nobody and is not retried; Democracy rounds score nothing; scores are per session and are removed with the session.
+- **Pay once:** 8 concurrent awards of the same round paid exactly once; repeating returns nothing; the round keeps its other stored details.
+- **Not yet confirmed:** a round still being submitted scores nothing, then scores correctly once Lichess confirms.
+- **End to end (API, mocks):** two rounds over a real game: WebSocket `leaderboard.updated` events (`alice 10, bob 10` → `alice 20, bob 10, carol 10` with the right ranks), stored totals, the same standings over REST; exactly one event per scored round; a failed award does not disturb the game and is paid at the next reconcile.
+- **End to end (real Chrome):** the wizard offers Battle Royale; the leaderboard card appears empty with its explanation; after round 1 it shows alice and bob at 10 (carol, who backed the losing move, absent); after round 2 `1 alice 20 / 2 bob 10 / 2 carol 10`; a page reload shows the same standings; a round with no proposals leaves it empty.
+- **Mutation checks:** removing the "already scored" check fails two tests; removing the lock fails the concurrency test every run; removing the call to the scoring step makes the browser test fail (leaderboard stays empty).
+- Full `turbo build test --force` passes twice (modes 30, game-core 321, api 141, web 266, others unchanged); the Playwright suite passes twice (6 tests).
+
+### Debugging Notes
+- A batch of edits aborted halfway because one anchor comment had been reworded in Task 14 (the edit helper writes only at the end, so nothing was half-applied for that file, but earlier files in the batch were); re-applied the remainder with the right anchor. Same thing happened once in the web tests where a regex did not exist.
+- **My own test was wrong:** a lone proposer of Nf6 against a lone proposer of e5 is a tie, and the default tie-break is random. The test now gives Nf6 a second backer.
+- **Small real defect:** a round where nobody scored still published an empty `leaderboard.updated`; it now publishes only when someone scored.
+- **A comment promised a retry that did not exist** (scoring failures were logged and forgotten). It now exists: the unscored round is remembered on the game run and retried at the next reconcile, and there is a test.
+- The wizard's `/Democracy/` radio selector became ambiguous because Battle Royale's description mentions Democracy; selectors are now anchored (`/^Democracy/`).
+
+### Learnings
+- The leaderboard shows the top 10 (`LEADERBOARD_SIZE`); the table keeps everyone.
+- Scores are by the viewer's YouTube channel id, so one person using several accounts can still collect several scores. Nothing in the platform can distinguish them; that is a limit of the design, not a bug.
+- Points are only paid after Lichess confirms the move, so a refused or void move pays nothing.
+- Battle Royale shares Democracy's selection rule; making it different later (for example weighting by streaks) only needs a different strategy and a different `scoreRound`.

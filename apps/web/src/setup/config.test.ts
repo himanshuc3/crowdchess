@@ -19,6 +19,12 @@ describe('buildCreateRequest', () => {
     })
   })
 
+  it('builds a Battle Royale request with the same settings', () => {
+    const request = buildCreateRequest({ ...valid, mode: 'BATTLE_ROYALE' }, { id: 'live1' })
+    expect(request.mode).toBe('BATTLE_ROYALE')
+    expect(request.settings).toMatchObject({ roundDurationSeconds: 20, streamerLichessUsername: 'magnus_c' })
+  })
+
   it('leaves the broadcast out when there is none', () => {
     expect(buildCreateRequest(valid, null)).not.toHaveProperty('youtubeBroadcastId')
   })

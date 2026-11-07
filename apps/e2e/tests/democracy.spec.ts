@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { candidateRows, control, emptySquare, feedLive, movesCard, piece, roundCard, roundOpen, setUpSession, sleep, status, supportCell } from './support'
+import { candidateRows, control, emptySquare, feedLive, leaderboardCard, leaderboardRows, movesCard, piece, roundCard, roundOpen, setUpSession, sleep, standings, status, supportCell } from './support'
 
 test.beforeEach(async () => {
   await control.reset()
@@ -224,4 +224,63 @@ test('a game that ends on Lichess completes the session and releases its streams
   const last = (await control.transitions()).filter((t) => t.sessionId === sessionId).at(-1)
   expect(last).toMatchObject({ to: 'COMPLETED', event: 'GAME_ENDED' })
   await expect(movesCard(page).getByRole('cell', { name: 'Qh4#', exact: true })).toBeVisible()
+})
+
+/**
+ * AC-06: Battle Royale awards points to the viewers who submitted the winning move and updates the
+ * leaderboard. Two rounds, so the totals can be seen adding up and the ranks shifting.
+ */
+test('Battle Royale: viewers who proposed the played move score, and the leaderboard adds up over rounds', async ({ page }) => {
+  await setUpSession(page, { mode: 'Battle Royale' })
+  await feedLive(page)
+  await expect(leaderboardCard(page)).toBeVisible()
+  await expect(leaderboardCard(page).getByText(/No points yet/)).toBeVisible()
+  await expect(page.getByText(/Battle Royale: every viewer/)).toBeVisible()
+  await control.challenge('e2egame5')
+  await expect(status(page)).toContainText('Your move')
+
+  // Round 1: alice and bob back Nf6, carol backs e5. Nf6 is played; alice and bob score.
+  await control.streamerMoves('e2egame5', 'e2e4')
+  await roundOpen(page)
+  await control.say('alice', 'Nf6')
+  await control.say('bob', 'Nf6')
+  await control.say('carol', 'e5')
+  await expect(candidateRows(page)).toHaveCount(2)
+  await expect.poll(async () => (await control.state()).lichess.botMoves).toEqual(['e2egame5:g8f6'])
+  await expect(leaderboardRows(page)).toHaveCount(2)
+  expect(await standings(page)).toEqual([['1', 'alice', '10'], ['1', 'bob', '10']]) // carol backed the losing move: no points
+
+  // Round 2: alice and carol back Nc6, bob backs d6. Alice's total grows; carol scores for the first time.
+  await expect(status(page)).toContainText('Your move')
+  await control.streamerMoves('e2egame5', 'g1f3')
+  await roundOpen(page)
+  await expect(roundCard(page).getByText('No proposals yet')).toBeVisible()
+  await control.say('alice', 'Nc6')
+  await control.say('carol', 'Nc6')
+  await control.say('bob', 'd6')
+  await expect(candidateRows(page)).toHaveCount(2)
+  await expect.poll(async () => (await control.state()).lichess.botMoves).toEqual(['e2egame5:g8f6', 'e2egame5:b8c6'])
+  await expect(leaderboardRows(page)).toHaveCount(3)
+  expect(await standings(page)).toEqual([['1', 'alice', '20'], ['2', 'bob', '10'], ['2', 'carol', '10']]) // tied viewers share a rank
+
+  // The standings belong to the session, not to the page: a reload shows them again.
+  await page.reload()
+  await expect(leaderboardRows(page)).toHaveCount(3)
+  expect(await standings(page)).toEqual([['1', 'alice', '20'], ['2', 'bob', '10'], ['2', 'carol', '10']])
+})
+
+/** Points are not paid for a move the bot chose by itself, nor for a round that is void. */
+test('Battle Royale: no points when nobody proposed the played move', async ({ page }) => {
+  await setUpSession(page, { mode: 'Battle Royale', roundSeconds: 5, graceSeconds: 1 })
+  await feedLive(page)
+  await control.challenge('e2egame6')
+  await expect(status(page)).toContainText('Your move')
+  await control.streamerMoves('e2egame6', 'e2e4')
+  await roundOpen(page)
+  await control.say('alice', 'just watching') // chatter only: nobody proposes a move
+  await expect.poll(async () => (await control.state()).lichess.botMoves, { timeout: 30_000 }).toHaveLength(1) // the bot plays its own move
+  await expect(status(page)).toContainText('Your move')
+  await sleep(600)
+  await expect(leaderboardCard(page).getByText(/No points yet/)).toBeVisible()
+  expect(await leaderboardRows(page).count()).toBe(0)
 })

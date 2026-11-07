@@ -11,13 +11,13 @@ export const AFTER_E4_E5 = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQ
 
 export const SETTINGS = { roundDurationSeconds: 20, gracePeriodSeconds: 5, tieBreak: 'RANDOM', noProposalBehavior: 'SKIP', maxCandidatesPerRound: 50 } as const
 
-export function sessionResponse(over: { status?: string; game?: GetSessionResponse['game']; round?: GetSessionResponse['round'] } = {}): GetSessionResponse {
+export function sessionResponse(over: { status?: string; mode?: string; game?: GetSessionResponse['game']; round?: GetSessionResponse['round']; leaderboard?: GetSessionResponse['leaderboard'] } = {}): GetSessionResponse {
   return {
     session: {
       id: SESSION_ID,
       streamerUserId: '550e8400-e29b-41d4-a716-446655440099',
       youtubeBroadcastId: 'live1',
-      mode: 'DEMOCRACY',
+      mode: (over.mode ?? 'DEMOCRACY') as 'DEMOCRACY',
       status: over.status ?? 'STREAMER_TURN',
       settings: SETTINGS,
       createdAt: '2026-11-07T10:00:00.000Z',
@@ -25,6 +25,7 @@ export function sessionResponse(over: { status?: string; game?: GetSessionRespon
     },
     game: over.game === undefined ? { id: GAME_ID, platformGameId: 'abc12345', botColor: 'black', currentFen: START_FEN, status: 'ACTIVE', moveList: [] } : over.game,
     round: over.round === undefined ? null : over.round,
+    leaderboard: over.leaderboard ?? [],
   }
 }
 

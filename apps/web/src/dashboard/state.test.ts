@@ -73,6 +73,26 @@ describe('dashboardReducer', () => {
     expect(run(base(), events.moveConfirmed('e7e5', 'e5', AFTER_E4_E5)).lastConfirmed).toEqual({ san: 'e5', uci: 'e7e5' })
   })
 
+  it('starts with the leaderboard the server sent', () => {
+    const board = [{ viewerId: 'UCa', viewerDisplayName: 'Alice', points: 20, rank: 1 }]
+    expect(initialState(sessionResponse({ leaderboard: board })).leaderboard).toEqual(board)
+  })
+
+  it('replaces the whole leaderboard with each update, not merging', () => {
+    const s = run(base(), events.leaderboard(), { ...events.leaderboard(), entries: [{ viewerId: 'UCz', viewerDisplayName: 'Zed', points: 40, rank: 1 }] } as never)
+    expect(s.leaderboard.map((e) => e.viewerId)).toEqual(['UCz'])
+  })
+
+  it('starts with the leaderboard the server sent', () => {
+    const board = [{ viewerId: 'UCa', viewerDisplayName: 'Alice', points: 20, rank: 1 }]
+    expect(initialState(sessionResponse({ leaderboard: board })).leaderboard).toEqual(board)
+  })
+
+  it('replaces the whole leaderboard with each update, not merging', () => {
+    const s = run(base(), events.leaderboard(), { ...events.leaderboard(), entries: [{ viewerId: 'UCz', viewerDisplayName: 'Zed', points: 40, rank: 1 }] } as never)
+    expect(s.leaderboard.map((e) => e.viewerId)).toEqual(['UCz'])
+  })
+
   it('takes the leaderboard', () => {
     expect(run(base(), events.leaderboard()).leaderboard).toEqual([{ viewerId: 'UCa', viewerDisplayName: 'Alice', points: 10, rank: 1 }])
   })

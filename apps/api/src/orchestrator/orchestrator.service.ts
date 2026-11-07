@@ -1,7 +1,7 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common'
 import { LichessClient, LichessGameAdapter, type GameAdapter, type LichessClientOptions, type LichessGameAdapterOptions } from '@crowdchess/adapters-lichess'
 import type { Config } from '@crowdchess/config'
-import { GameManager, MoveOutbox, SessionStateService } from '@crowdchess/game-core'
+import { GameManager, MoveOutbox, ScoreService, SessionStateService } from '@crowdchess/game-core'
 import { APP_CONFIG, ORCHESTRATOR_OPTIONS } from '../config/config.js'
 import { EventBus } from '../events/event-bus.service.js'
 import { ChatIngestionService, type IngestionOptions } from '../ingestion/chat-ingestion.service.js'
@@ -31,6 +31,7 @@ export class OrchestratorService implements OnApplicationBootstrap, OnModuleDest
     private readonly state: SessionStateService,
     manager: GameManager,
     outbox: MoveOutbox,
+    scores: ScoreService,
     bus: EventBus,
     ingestion: ChatIngestionService,
     @Inject(APP_CONFIG) config: Config,
@@ -52,6 +53,7 @@ export class OrchestratorService implements OnApplicationBootstrap, OnModuleDest
       state,
       manager,
       outbox,
+      scores,
       publish: (event) => bus.publish(event),
       logger: this.logger,
       retryDelayMs: options.retryDelayMs,

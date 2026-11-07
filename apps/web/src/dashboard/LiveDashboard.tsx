@@ -9,6 +9,7 @@ import { CandidateList } from './CandidateList'
 import { ChessBoardView } from './ChessBoardView'
 import { ConnectionAlert } from './ConnectionAlert'
 import { HowToPlay } from './HowToPlay'
+import { Leaderboard } from './Leaderboard'
 import { MoveHistory } from './MoveHistory'
 import { RoundTimer } from './RoundTimer'
 import { SessionControls } from './SessionControls'
@@ -80,8 +81,13 @@ function DashboardView({ animateBoard }: { animateBoard: boolean }) {
               <CandidateList candidates={round?.candidates ?? []} totalSubmissions={round?.totalSubmissions ?? 0} chosenUci={open ? null : round?.selectedMove} open={Boolean(open)} />
             </div>
           </Card>
+          {state.mode === 'BATTLE_ROYALE' && (
+            <Card title="Leaderboard" style={{ marginTop: 24 }}>
+              <Leaderboard entries={state.leaderboard} />
+            </Card>
+          )}
           <Card title="How viewers play" style={{ marginTop: 24 }}>
-            <HowToPlay />
+            <HowToPlay mode={state.mode} />
           </Card>
         </Col>
       </Row>

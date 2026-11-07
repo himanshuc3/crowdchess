@@ -21,6 +21,7 @@ import {
   isTerminal,
   MoveOutbox,
   RoundConflictError,
+  ScoreService,
   SessionNotFoundError,
   SessionStateService,
   type SessionEvent,
@@ -52,6 +53,8 @@ export interface GameLoopDeps {
   state: SessionStateService
   manager: GameManager
   outbox: MoveOutbox
+  /** Battle Royale scoring. Optional: without it, confirmed rounds simply score nothing. */
+  scores?: ScoreService
   publish: (event: WSEvent) => void | Promise<void>
   logger: LoopLogger
   /** How long to wait before re-sending a move after a transient failure. */
@@ -80,6 +83,8 @@ interface GameRun {
   timers: Set<ReturnType<typeof setTimeout>>
   /** The round whose deadline is currently scheduled, so it is scheduled once. */
   deadlineFor?: string
+  /** A confirmed round whose points could not be recorded; tried again at the next reconcile. */
+  unscoredRound?: string
   stopped: boolean
 }
 
@@ -415,6 +420,9 @@ export class GameLoop {
         moveSan: replay.san.at(-1) ?? uci,
         fen: replay.fen,
       })
+      await this.scoreRound(run, session.id, round.id)
+    } else if (run.unscoredRound) {
+      await this.scoreRound(run, session.id, run.unscoredRound)
     }
 
     const current = await state.getState(session.id)
@@ -427,6 +435,24 @@ export class GameLoop {
     if (!(await this.drive(session.id, target))) return
 
     if (botTurn) await this.playBotTurn(run, game, replay.fen)
+  }
+
+  /** Battle Royale: pay the viewers who proposed the move that Lichess just confirmed, and tell dashboards. */
+  private async scoreRound(run: GameRun, sessionId: string, roundId: string): Promise<void> {
+    const { scores, publish, logger } = this.deps
+    if (!scores) return
+    try {
+      const result = await scores.awardRound(roundId)
+      if (run.unscoredRound === roundId) run.unscoredRound = undefined
+      if (result && result.awards.length > 0) {
+        logger.log(`Round ${roundId}: ${result.awards.length} viewer(s) scored`)
+        await publish({ type: 'leaderboard.updated', sessionId, entries: result.leaderboard })
+      }
+    } catch (err) {
+      // The move is already played; a scoring hiccup must not disturb the game. It is retried at the next reconcile.
+      run.unscoredRound = roundId
+      logger.error(`Round ${roundId}: could not award points: ${(err as Error).message}`)
+    }
   }
 
   /**

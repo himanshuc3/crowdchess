@@ -66,7 +66,7 @@ export function initialState(data: GetSessionResponse): DashboardState {
         }
       : null,
     lastConfirmed: null,
-    leaderboard: [],
+    leaderboard: data.leaderboard,
     events: [],
   }
 }

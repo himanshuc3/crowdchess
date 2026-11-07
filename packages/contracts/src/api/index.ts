@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { GameModeSchema } from '../models/enums.js'
-import { CandidateSummarySchema } from '../events/index.js'
+import { CandidateSummarySchema, LeaderboardEntrySchema } from '../events/index.js'
 import { SessionSettingsSchema } from '../models/index.js'
 
 // ─── Broadcast (YouTube) ───
@@ -149,5 +149,7 @@ export const GetSessionResponseSchema = z.object({
     })
     .nullable()
     .optional(),
+  /** Battle Royale standings, best first. Empty in other modes or before anyone has scored. */
+  leaderboard: z.array(LeaderboardEntrySchema).default([]),
 })
 export type GetSessionResponse = z.infer<typeof GetSessionResponseSchema>

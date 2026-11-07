@@ -6,7 +6,7 @@ import {
   type GetSessionResponse,
   type SessionStatus,
 } from '@crowdchess/contracts'
-import { aggregateCandidates, ConcurrentTransitionError, isTerminal, SessionStateService, type SessionEvent } from '@crowdchess/game-core'
+import { aggregateCandidates, ConcurrentTransitionError, isTerminal, ScoreService, SessionStateService, type SessionEvent } from '@crowdchess/game-core'
 import { replayMoves } from '@crowdchess/chess'
 import type { Game, Round, Session } from '@crowdchess/database'
 import { OrchestratorService } from '../orchestrator/orchestrator.service.js'
@@ -18,6 +18,7 @@ export class SessionsService {
     private readonly prisma: PrismaService,
     private readonly state: SessionStateService,
     private readonly orchestrator: OrchestratorService,
+    private readonly scores: ScoreService,
   ) {}
 
   async create(userId: string, input: CreateSessionRequest) {
@@ -50,6 +51,7 @@ export class SessionsService {
       session: toSessionDto(session),
       game: game ? { ...toGameDto(game), moveList: await this.moveList(game.id) } : null,
       round: round ? await this.roundDto(round) : null,
+      leaderboard: await this.scores.leaderboard(sessionId),
     }
   }
 

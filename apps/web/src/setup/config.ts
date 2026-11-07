@@ -2,7 +2,7 @@ import { CreateSessionRequestSchema, SessionSettingsSchema, type Broadcast, type
 
 /** What the "pick a mode" form edits. Plain values a form can hold; `buildCreateRequest` turns them into the API's shape. */
 export interface ModeConfigValues {
-  mode: 'DEMOCRACY'
+  mode: 'DEMOCRACY' | 'BATTLE_ROYALE'
   roundDurationSeconds: number
   gracePeriodSeconds: number
   tieBreak: 'RANDOM' | 'DETERMINISTIC'
@@ -55,6 +55,6 @@ export function buildCreateRequest(values: ModeConfigValues, broadcast: Pick<Bro
 
 export const MODES = [
   { value: 'DEMOCRACY', label: 'Democracy', description: 'Viewers propose moves; the move most viewers propose is played.', available: true },
-  { value: 'BATTLE_ROYALE', label: 'Battle Royale', description: 'Viewers compete to propose the winning move and earn points.', available: false },
+  { value: 'BATTLE_ROYALE', label: 'Battle Royale', description: 'The same choice as Democracy, but viewers who propose the played move earn 10 points on a leaderboard.', available: true },
   { value: 'CHAOS', label: 'Chaos', description: 'A random proposed move is played.', available: false },
 ] as const

@@ -22,12 +22,12 @@ async function replace(input: HTMLElement, text: string) {
 }
 
 describe('ModeConfig', () => {
-  it('starts from the defaults, with Democracy chosen and the other modes unavailable', () => {
+  it('starts from the defaults, with Democracy chosen, Battle Royale available and Chaos not yet', () => {
     setup()
-    expect(screen.getByRole('radio', { name: /Democracy/ })).toBeChecked()
-    expect(screen.getByRole('radio', { name: /Battle Royale/ })).toBeDisabled()
-    expect(screen.getByRole('radio', { name: /Chaos/ })).toBeDisabled()
-    expect(screen.getAllByText('— not available yet')).toHaveLength(2)
+    expect(screen.getByRole('radio', { name: /^Democracy/ })).toBeChecked()
+    expect(screen.getByRole('radio', { name: /^Battle Royale/ })).toBeEnabled()
+    expect(screen.getByRole('radio', { name: /^Chaos/ })).toBeDisabled()
+    expect(screen.getAllByText('— not available yet')).toHaveLength(1)
     expect(round()).toHaveValue('20')
     expect(grace()).toHaveValue('5')
     expect(screen.getByRole('radio', { name: 'Pick one at random' })).toBeChecked()
@@ -51,6 +51,15 @@ describe('ModeConfig', () => {
       tieBreak: 'DETERMINISTIC',
       endIfNoProposals: true,
     })
+  })
+
+  it('submits Battle Royale when it is chosen', async () => {
+    const { onSubmit } = setup()
+    await userEvent.click(screen.getByRole('radio', { name: /^Battle Royale/ }))
+    await userEvent.type(username(), 'magnus_c')
+    await submit()
+    await waitFor(() => expect(onSubmit).toHaveBeenCalled())
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ mode: 'BATTLE_ROYALE', streamerLichessUsername: 'magnus_c' })
   })
 
   describe('validation', () => {

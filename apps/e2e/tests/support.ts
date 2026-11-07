@@ -59,6 +59,8 @@ export async function approveGoogleConsent(page: Page) {
 }
 
 export interface SetupOptions {
+  /** The mode's name as it reads on the form. Democracy by default. */
+  mode?: 'Democracy' | 'Battle Royale'
   username?: string
   roundSeconds?: number
   graceSeconds?: number
@@ -68,7 +70,7 @@ export interface SetupOptions {
  * The streamer's side of Appendix B steps 1-2, through the real UI: sign in, connect YouTube, choose
  * the live broadcast, configure Democracy, create and start. Returns the new session's id.
  */
-export async function setUpSession(page: Page, { username = 'e2e_streamer', roundSeconds = 6, graceSeconds = 1 }: SetupOptions = {}): Promise<string> {
+export async function setUpSession(page: Page, { mode = 'Democracy', username = 'e2e_streamer', roundSeconds = 6, graceSeconds = 1 }: SetupOptions = {}): Promise<string> {
   await approveGoogleConsent(page)
   await page.goto('/setup')
 
@@ -85,7 +87,8 @@ export async function setUpSession(page: Page, { username = 'e2e_streamer', roun
   await page.getByRole('radio', { name: 'Select Chess vs chat' }).check()
   await page.getByRole('button', { name: 'Continue', exact: true }).click()
 
-  // 3. Democracy
+  // 3. the mode and its settings
+  await page.getByRole('radio', { name: new RegExp(`^${mode}`) }).check()
   await page.getByLabel('Your Lichess username').fill(username)
   await page.getByLabel('Round length (seconds)').fill(String(roundSeconds))
   await page.getByLabel('Extra time if nobody answers (seconds)').fill(String(graceSeconds))
@@ -108,6 +111,11 @@ export const candidateRows = (page: Page) => roundCard(page).locator('tbody tr:n
 export const roundOpen = (page: Page) => expect(page.getByTestId('round-countdown')).toBeVisible()
 /** The viewers-backing-it cell of a candidate row (the third column, after the number and the move). */
 export const supportCell = (row: Locator) => row.getByRole('cell').nth(2)
+/** The Battle Royale leaderboard rows as [rank, viewer, points]. */
+export const leaderboardCard = (page: Page) => page.locator('.ant-card', { has: page.locator('.ant-card-head-title', { hasText: /^Leaderboard$/ }) })
+export const leaderboardRows = (page: Page) => leaderboardCard(page).locator('tbody tr:not(.ant-table-measure-row)')
+export const standings = async (page: Page) =>
+  (await leaderboardRows(page).evaluateAll((rows) => rows.map((r) => Array.from(r.querySelectorAll('td')).map((c) => c.textContent ?? '')))) as string[][]
 export const movesCard = (page: Page) => page.locator('.ant-card', { has: page.getByText('Moves', { exact: true }) })
 
 /** Waits until the dashboard's live feed is connected, so events sent next are not missed. */

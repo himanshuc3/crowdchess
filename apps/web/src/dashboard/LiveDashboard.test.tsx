@@ -190,3 +190,34 @@ describe('LiveDashboard: controls', () => {
     expect(await screen.findByText('Cannot apply ABORT to a session in COMPLETED')).toBeInTheDocument()
   })
 })
+
+describe('LiveDashboard: Battle Royale', () => {
+  const standings = [{ viewerId: 'UCa', viewerDisplayName: 'Alice', points: 20, rank: 1 }, { viewerId: 'UCb', viewerDisplayName: 'Bob', points: 10, rank: 2 }]
+  const leaderboardCard = () => screen.queryByText('Leaderboard', { selector: '.ant-card-head-title' })
+
+  it('shows a leaderboard card in Battle Royale and not in Democracy', () => {
+    const { unmount } = show(sessionResponse({ mode: 'BATTLE_ROYALE' }))
+    expect(leaderboardCard()).toBeInTheDocument()
+    expect(screen.getByText(/No points yet/)).toBeInTheDocument()
+    expect(screen.getByText(/Battle Royale: every viewer/)).toBeInTheDocument()
+    unmount()
+    show(sessionResponse({ mode: 'DEMOCRACY' }))
+    expect(leaderboardCard()).toBeNull()
+  })
+
+  it('starts with the standings the server sent', () => {
+    show(sessionResponse({ mode: 'BATTLE_ROYALE', leaderboard: standings }))
+    const rows = within(leaderboardCard()!.closest('.ant-card') as HTMLElement).getAllByRole('row').slice(1)
+    expect(rows).toHaveLength(2)
+    expect(within(rows[0]).getByText('Alice')).toBeInTheDocument()
+  })
+
+  it('updates when leaderboard.updated arrives', () => {
+    show(sessionResponse({ mode: 'BATTLE_ROYALE' }))
+    push(events.leaderboard())
+    const card = leaderboardCard()!.closest('.ant-card') as HTMLElement
+    expect(within(card).getByText('Alice')).toBeInTheDocument()
+    expect(within(card).getByText('10')).toBeInTheDocument()
+    expect(within(card).queryByText(/No points yet/)).toBeNull()
+  })
+})
