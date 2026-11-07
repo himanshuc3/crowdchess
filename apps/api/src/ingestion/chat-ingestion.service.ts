@@ -15,6 +15,9 @@ import type { ChatIngestionPort } from '../orchestrator/game-loop.js'
 import { PrismaService } from '../prisma/prisma.service.js'
 import { RedisService } from '../redis/redis.service.js'
 import { YoutubeService } from '../youtube/youtube.service.js'
+import { AuditService } from '../security/audit.service.js'
+import { RedisRateLimiter } from '../security/redis-rate-limiter.js'
+import { sanitizeDisplayName } from '../security/sanitize.js'
 import { RedisDedupCache } from './redis-dedup-cache.js'
 
 export interface IngestionOptions {
@@ -27,6 +30,11 @@ export interface IngestionOptions {
   publishIntervalMs?: number
   /** Redis key prefix for the duplicate cache. Tests give each app its own. */
   dedupPrefix?: string
+  /** Backstop limits kept in Redis (hold across workers): per viewer and per session. */
+  viewerLimit?: { limit: number; windowMs: number }
+  sessionLimit?: { limit: number; windowMs: number }
+  /** Redis key prefix for those limits. */
+  rateLimitPrefix?: string
 }
 
 interface Run {
@@ -55,6 +63,9 @@ export class ChatIngestionService implements ChatIngestionPort, OnModuleDestroy 
   private readonly logger = new Logger('ChatIngestion')
   private readonly runs = new Map<string, Run>()
   private readonly cache: RedisDedupCache
+  private readonly limiter: RedisRateLimiter
+  private readonly limits: { viewer: { limit: number; windowMs: number }; session: { limit: number; windowMs: number } }
+  private readonly flooded = new Map<string, number>() // session -> when it was last reported
   private readonly gaveUp: Array<(sessionId: string, info: { reason: string; ended: boolean }) => void> = []
   private readonly options: Required<Pick<IngestionOptions, 'maxRestarts' | 'restartBackoffMs' | 'publishIntervalMs'>> & IngestionOptions
 
@@ -63,10 +74,14 @@ export class ChatIngestionService implements ChatIngestionPort, OnModuleDestroy 
     private readonly youtube: YoutubeService,
     private readonly bus: EventBus,
     redis: RedisService,
+    private readonly audit: AuditService,
     @Inject(ORCHESTRATOR_OPTIONS) options: { ingestion?: IngestionOptions },
   ) {
     const o = options.ingestion ?? {}
     this.cache = new RedisDedupCache(redis.client, o.dedupPrefix)
+    this.limiter = new RedisRateLimiter(redis.client, o.rateLimitPrefix ?? 'crowdchess:rl:chat:')
+    // Per viewer: well above what the parser lets through in a round, so honest viewers never meet it.
+    this.limits = { viewer: o.viewerLimit ?? { limit: 20, windowMs: 10_000 }, session: o.sessionLimit ?? { limit: 300, windowMs: 1_000 } }
     this.options = { maxRestarts: 8, restartBackoffMs: 2_000, publishIntervalMs: 250, ...o }
   }
 
@@ -182,11 +197,14 @@ export class ChatIngestionService implements ChatIngestionPort, OnModuleDestroy 
       run.parser.resetRateLimits() // each round is a fresh allowance
     }
 
+    // Chat is untrusted input. Flood limits come first, so junk costs as little as possible.
+    if (!(await this.withinLimits(run.sessionId, message.authorChannelId))) return
+
     const parsed = run.parser.parse(
       {
         messageId: message.id,
         viewerId: message.authorChannelId,
-        viewerDisplayName: message.authorDisplayName,
+        viewerDisplayName: sanitizeDisplayName(message.authorDisplayName ?? ''),
         text: message.text,
         publishedAt: message.publishedAt,
       },
@@ -196,6 +214,35 @@ export class ChatIngestionService implements ChatIngestionPort, OnModuleDestroy 
 
     const outcome = await run.pipeline.processSubmission(parsed, round.id)
     if (outcome.result === 'ACCEPTED') this.markDirty(run, round.id)
+  }
+
+  /** False if this message pushes the viewer, or the whole chat, over its allowance. Fails open if Redis is down. */
+  private async withinLimits(sessionId: string, viewerId: string): Promise<boolean> {
+    try {
+      const session = await this.limiter.hit(`session:${sessionId}`, this.limits.session.limit, this.limits.session.windowMs)
+      if (!session.allowed) {
+        this.reportFlood(sessionId, 'session', 'chat flood: the whole chat is over its limit')
+        return false
+      }
+      const viewer = await this.limiter.hit(`viewer:${sessionId}:${viewerId}`, this.limits.viewer.limit, this.limits.viewer.windowMs)
+      if (!viewer.allowed) {
+        this.reportFlood(sessionId, `viewer:${viewerId}`, 'viewer is sending too fast')
+        return false
+      }
+    } catch (err) {
+      this.logger.error(`Chat rate limiter unavailable, letting the message through: ${(err as Error).message}`)
+    }
+    return true
+  }
+
+  /** One audit line per flood source per 30 seconds, so a flood does not become a log flood. */
+  private reportFlood(sessionId: string, source: string, reason: string): void {
+    const key = `${sessionId}:${source}`
+    const last = this.flooded.get(key) ?? 0
+    if (Date.now() - last < 30_000) return
+    this.flooded.set(key, Date.now())
+    if (this.flooded.size > 1000) this.flooded.clear()
+    this.audit.record('chat.rate_limited', { sessionId, source, reason })
   }
 
   // ─── Telling dashboards ───

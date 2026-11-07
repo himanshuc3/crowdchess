@@ -2,11 +2,12 @@ import { describe, it, expect } from 'vitest'
 import { UnauthorizedException, type ExecutionContext } from '@nestjs/common'
 import { AuthGuard, type AuthenticatedRequest } from '../auth/auth.guard.js'
 import { AuthService, SESSION_COOKIE } from '../auth/auth.service.js'
+import { AuditService } from '../security/audit.service.js'
 import { signToken } from '../auth/token.js'
 import { testConfig, TEST_JWT_SECRET } from './test-app.js'
 
 const auth = new AuthService(testConfig())
-const guard = new AuthGuard(auth)
+const guard = new AuthGuard(auth, new AuditService())
 
 function contextFor(req: Partial<AuthenticatedRequest>): { ctx: ExecutionContext; req: AuthenticatedRequest } {
   const request = { headers: {}, ...req } as AuthenticatedRequest

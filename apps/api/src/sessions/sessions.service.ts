@@ -12,6 +12,7 @@ import type { Game, Round, Session } from '@crowdchess/database'
 import { ResumeBlockedError } from '../orchestrator/game-loop.js'
 import { OrchestratorService } from '../orchestrator/orchestrator.service.js'
 import { PrismaService } from '../prisma/prisma.service.js'
+import { AuditService } from '../security/audit.service.js'
 
 @Injectable()
 export class SessionsService {
@@ -20,6 +21,7 @@ export class SessionsService {
     private readonly state: SessionStateService,
     private readonly orchestrator: OrchestratorService,
     private readonly scores: ScoreService,
+    private readonly audit: AuditService,
   ) {}
 
   async create(userId: string, input: CreateSessionRequest) {
@@ -129,7 +131,10 @@ export class SessionsService {
   /** The session, or 404 if it does not exist or belongs to someone else (the two look the same). */
   async findOwned(userId: string, sessionId: string): Promise<Session> {
     const session = await this.prisma.session.findUnique({ where: { id: sessionId } })
-    if (!session || session.streamerUserId !== userId) throw new NotFoundException('Session not found')
+    if (!session || session.streamerUserId !== userId) {
+      if (session) this.audit.record('session.access_denied', { userId, sessionId })
+      throw new NotFoundException('Session not found')
+    }
     return session
   }
 }

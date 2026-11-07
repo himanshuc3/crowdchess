@@ -6,6 +6,8 @@ import { ZodValidationPipe } from '../common/zod-validation.pipe.js'
 import { AuthGuard } from './auth.guard.js'
 import { AuthService, SESSION_COOKIE, TOKEN_TTL_SECONDS } from './auth.service.js'
 import { CurrentUserId } from './current-user.decorator.js'
+import { AuditService } from '../security/audit.service.js'
+import { RateLimit } from '../security/rate-limit.js'
 
 const DevLoginSchema = z.object({ displayName: z.string().trim().min(1).max(64) })
 
@@ -14,6 +16,7 @@ export class AuthController {
   constructor(
     private readonly auth: AuthService,
     private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
   ) {}
 
   /**
@@ -21,6 +24,7 @@ export class AuthController {
    * Real sign-in arrives with the streamer setup flow; this route does not exist in production.
    */
   @Post('dev-login')
+  @RateLimit('auth')
   @HttpCode(200)
   async devLogin(
     @Body(new ZodValidationPipe(DevLoginSchema)) body: z.infer<typeof DevLoginSchema>,
@@ -32,10 +36,11 @@ export class AuthController {
     res.cookie(SESSION_COOKIE, token, {
       httpOnly: true,
       sameSite: 'lax',
-      secure: false,
+      secure: false, // this route does not exist in production
       maxAge: TOKEN_TTL_SECONDS * 1000,
       path: '/',
     })
+    this.audit.record('auth.login', { userId: user.id, method: 'dev-login' })
     return { token, user: { id: user.id, displayName: user.displayName } }
   }
 

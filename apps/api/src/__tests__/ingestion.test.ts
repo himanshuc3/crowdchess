@@ -5,6 +5,7 @@ import WebSocket from 'ws'
 import { MockLichess } from '@crowdchess/adapters-lichess/testing'
 import { MockYoutube } from '@crowdchess/adapters-youtube/testing'
 import { WSEventSchema, type WSEvent } from '@crowdchess/contracts'
+import { AuditService } from '../security/audit.service.js'
 import { ChatIngestionService } from '../ingestion/chat-ingestion.service.js'
 import { PrismaService } from '../prisma/prisma.service.js'
 import { startTestApp, testConfig, type TestApp } from './test-app.js'
@@ -224,6 +225,38 @@ describe('a full audience round', () => {
     }, { timeout: 3000 })
     const updates = ws.events.filter((e) => e.type === 'round.updated')
     expect(updates.length).toBeLessThan(10)
+  })
+})
+
+describe('untrusted chat', () => {
+  it('stops a viewer who floods, across the whole chat, and records it', async () => {
+    const s = await signIn(await startApp({ viewerLimit: { limit: 3, windowMs: 60_000 }, rateLimitPrefix: `test:rl:chat:${randomUUID()}:` }))
+    const sessionId = await createSession(s, { settings: { roundDurationSeconds: 5 } })
+    const round = await reachAudienceRound(s, sessionId)
+    const spy = vi.spyOn(s.app.app.get(AuditService), 'record')
+
+    // Distinct messages, so only the flood limit can be what stops the fourth.
+    for (const [i, move] of ['e5', 'Nf6', 'c5', 'd5', 'g6'].entries()) say(move, 'UCspammer', `spam-${i}`)
+    await vi.waitFor(() => expect(spy).toHaveBeenCalledWith('chat.rate_limited', expect.objectContaining({ source: 'viewer:UCspammer' })), { timeout: 3000 })
+
+    // The third message got through; the fourth did not replace it.
+    const live = await prisma(s).moveCandidate.findFirstOrThrow({ where: { roundId: round.id, viewerId: 'UCspammer', valid: true } })
+    expect(live.canonicalUci).toBe('c7c5')
+    expect(spy.mock.calls.filter(([e]) => e === 'chat.rate_limited')).toHaveLength(1) // reported once, not per message
+
+    // Other viewers are unaffected.
+    say('e5', 'UCalice')
+    await vi.waitFor(async () => expect(await prisma(s).moveCandidate.count({ where: { roundId: round.id, viewerId: 'UCalice' } })).toBe(1), { timeout: 3000 })
+  })
+
+  it('stores a viewer’s display name without control, invisible or direction-override characters', async () => {
+    const s = await signIn(await startApp())
+    const sessionId = await createSession(s, { settings: { roundDurationSeconds: 5 } })
+    const round = await reachAudienceRound(s, sessionId)
+    youtube.addMessage(CHAT, { text: 'e5', authorChannelId: 'UCmallory', authorDisplayName: 'Mal\u202Elory\u0000 \u200B  Evil', id: 'm1' })
+    await vi.waitFor(async () => expect(await prisma(s).moveCandidate.count({ where: { roundId: round.id, viewerId: 'UCmallory' } })).toBe(1), { timeout: 3000 })
+    const event = await prisma(s).chatEvent.findFirstOrThrow({ where: { viewerPlatformId: 'UCmallory' } })
+    expect(event.viewerDisplayName).toBe('Mallory Evil')
   })
 })
 

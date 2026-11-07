@@ -14,7 +14,7 @@ let server: TestApp
 const http = () => request(server.url)
 
 beforeAll(async () => {
-  server = await startTestApp()
+  server = await startTestApp({ rateLimits: { auth: { limit: 1000, windowMs: 60_000 } } }) // many sign-ins from one address
 })
 afterAll(async () => {
   await server.close()

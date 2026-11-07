@@ -21,6 +21,7 @@ import type { Broadcast, ConnectYouTubeResponse, YouTubeCallbackResponse, YouTub
 import { APP_CONFIG } from '../config/config.js'
 import { PrismaService } from '../prisma/prisma.service.js'
 import { RedisService } from '../redis/redis.service.js'
+import { AuditService } from '../security/audit.service.js'
 import { TokenCipher } from '../security/token-cipher.js'
 
 const STATE_TTL_SECONDS = 10 * 60
@@ -37,6 +38,7 @@ export class YoutubeService {
     @Inject(APP_CONFIG) private readonly config: Config,
     private readonly redis: RedisService,
     private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
   ) {
     const { YOUTUBE_CLIENT_ID: clientId, YOUTUBE_CLIENT_SECRET: clientSecret, YOUTUBE_REDIRECT_URI: redirectUri } = config
     this.oauth =
@@ -57,7 +59,10 @@ export class YoutubeService {
   /** Checks the callback's `state` belongs to this user and consumes it (single use). */
   async verifyState(userId: string, state: string): Promise<void> {
     const owner = await this.redis.client.getdel(stateKey(state))
-    if (owner !== userId) throw new BadRequestException('Invalid or expired OAuth state')
+    if (owner !== userId) {
+      this.audit.record('oauth.state_invalid', { userId, reason: owner ? 'belongs to another user' : 'unknown or expired' })
+      throw new BadRequestException('Invalid or expired OAuth state')
+    }
   }
 
   /** Finishes OAuth: exchanges the code, finds the channel, and stores the refresh token encrypted. */

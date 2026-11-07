@@ -1137,3 +1137,48 @@ pnpm turbo build test --force              # 22/22
 ### Learnings
 - "Reopen" is a data-model question: the uniqueness that guaranteed one move per ply had to learn about a legitimate retry.
 - A game that continues without its audience is worse than a pause; make the human decide.
+
+---
+
+## Task 24: Security Hardening
+
+### Audit first
+Already in place from earlier tasks: JWT auth guard on every protected route, ownership checks (`findOwned` → 404 for other people's sessions), single-use user-bound OAuth `state` in Redis, AES-256-GCM refresh-token encryption, Zod validation that never echoes values, header/cookie redaction in logs, HttpOnly + SameSite=Lax cookie, in-process per-viewer chat limiter, bounded candidates. Gaps closed in this task:
+
+| Gap | Fix |
+|---|---|
+| Encryption keyed every value directly with the master key | **Envelope encryption** (`v2`): random data key per value, wrapped by the HKDF-derived master key; `v1` still readable |
+| Rate limits were in-process and per round only | **Redis sliding-window limiter** (atomic Lua) for HTTP (per user, else per IP; named policies `default`/`auth`/`control`, 429 + `Retry-After`) and for chat (per viewer and per session, across workers) |
+| Cookie auth with no CSRF layer beyond SameSite | **Origin check** on state-changing requests carried only by the cookie; explicit `Authorization` requests pass |
+| No security headers; body size unbounded | nosniff, X-Frame-Options DENY, CSP `default-src 'none'`, no-store, HSTS in production, no `X-Powered-By`; JSON body limit 100kb |
+| No audit trail | `AuditService`: one structured pino line per event (`auth.login`, `auth.rejected`, `session.access_denied`, `csrf.blocked`, `rate_limit.exceeded`, `oauth.state_invalid`, `chat.rate_limited`); drops credential-looking fields |
+| Chat display names stored raw | `sanitizeDisplayName` strips control / zero-width / bidi-override characters, collapses spaces, caps length |
+| Logged URLs contained one-time OAuth `?code=&state=` | request serializer logs the path only |
+| CORS default was :5173 but the dashboard is on :3000 | new `CORS_ORIGINS` env (default `http://localhost:3000`), used for both CORS and the CSRF check |
+
+### Files
+`apps/api/src/security/{token-cipher,audit.service,redis-rate-limiter,rate-limit,http-security,sanitize,security.module}.ts`; wiring in `app.module.ts` / `create-app.ts`; `@RateLimit('auth'|'control')` on sign-in, OAuth start/callback and session mutations (reads use the default); ingestion limits in `chat-ingestion.service.ts`.
+
+### Tests
+- `security.test.ts` (16): limiter windows/sliding/keys/concurrency (50 parallel callers, exactly 10 allowed); sanitizer; audit field filtering; unauthenticated access to five routes → 401 + audited; other streamer's session → 404 on get/start/pause/stop/resume + audited; 429 with Retry-After and per-user isolation; CSRF (foreign origin and missing origin → 403, own origin / reads / bearer → OK); cookie flags; OAuth state unknown / another user's / replayed → 400; headers, body limit → 413, a 500 not leaking the DB error text.
+- `token-cipher.test.ts`: v2 format, fresh data key each time, tampering with each of the six parts, v1 compatibility.
+- `log-hygiene.test.ts`: runs the whole connect flow capturing every log line and response; refresh token, ciphertext, client secret, session token, encryption key, OAuth code and state appear nowhere they should not (and logging is proven on).
+- `ingestion.test.ts`: viewer flood limited in Redis (reported once), other viewers unaffected; hostile display name stored sanitized.
+
+### Commands
+```
+pnpm --filter @crowdchess/api test          # 169 tests
+pnpm --filter @crowdchess/api demo:security
+pnpm turbo build test --force               # 22/22
+pnpm e2e                                    # browser suite, now also exercising cookie auth + CSRF check
+```
+
+### Debugging notes
+- ` ` written through a shell heredoc became a literal line separator and broke the sanitizer's regex; use `\p{Zl}\p{Zp}` property classes instead.
+- `nestjs-pino` keeps a static root logger, so a custom log stream only works for the first app in a process → the log-capture test lives in its own file.
+- `rest.test.ts` signs in far more often than 20/min on one app; it raises the `auth` limit (the limiter works per app instance via a random Redis prefix, so other tests never share counters).
+- TypeScript narrowed `NODE_ENV` after the production early-return, so a `secure: NODE_ENV === 'production'` cookie flag on the dev-only sign-in route is dead code; left `secure: false` with a comment.
+
+### Known gaps (honest list)
+- Real streamer sign-in (Google/OAuth identity) is still the development-only `dev-login`; everything above protects the routes once a real login issues the token.
+- WebSocket upgrade requests are not rate limited (they require a valid token); master-key rotation is supported by the `v1`/`v2` prefixes but there is no re-encryption job.

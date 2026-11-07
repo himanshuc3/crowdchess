@@ -39,6 +39,8 @@ export const EnvSchema = z.object({
   YOUTUBE_API_BASE_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
   YOUTUBE_TOKEN_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
   ENCRYPTION_KEY: optionalString,
+  /** Browser origins allowed to call the API with the session cookie (comma-separated). Defaults to http://localhost:3000. */
+  CORS_ORIGINS: optionalString,
   JWT_SECRET: optionalString,
 })
 

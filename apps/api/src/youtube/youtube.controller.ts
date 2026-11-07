@@ -3,6 +3,7 @@ import { YouTubeCallbackQuerySchema, type YouTubeCallbackQuery } from '@crowdche
 import { AuthGuard } from '../auth/auth.guard.js'
 import { CurrentUserId } from '../auth/current-user.decorator.js'
 import { ZodValidationPipe } from '../common/zod-validation.pipe.js'
+import { RateLimit } from '../security/rate-limit.js'
 import { YoutubeService } from './youtube.service.js'
 
 @Controller('api/youtube')
@@ -16,12 +17,14 @@ export class YoutubeController {
   }
 
   @Post('connect')
+  @RateLimit('auth')
   @HttpCode(200)
   connect(@CurrentUserId() userId: string) {
     return this.youtube.connect(userId)
   }
 
   @Get('callback')
+  @RateLimit('auth')
   callback(
     @CurrentUserId() userId: string,
     @Query(new ZodValidationPipe(YouTubeCallbackQuerySchema)) query: YouTubeCallbackQuery,
