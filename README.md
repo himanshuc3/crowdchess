@@ -140,6 +140,8 @@ Demos of individual layers (each prints what it proves):
 
 ## Project Structure
 
+Architecture (HLD, LLD, reading guide): [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md). NestJS for Express developers: [docs/NESTJS_FOR_EXPRESS_DEVS.md](./docs/NESTJS_FOR_EXPRESS_DEVS.md). Dev-environment test plan: [docs/DEV_TEST_PLAN.md](./docs/DEV_TEST_PLAN.md).
+
 See [PLAN.md](./PLAN.md) for the full implementation plan and [STEPS_KIRO.md](./STEPS_KIRO.md) for the execution log.
 
 ## Game Modes
