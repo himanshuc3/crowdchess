@@ -1,1 +1,43 @@
-{"name":"@crowdchess/web","version":"0.0.0","private":true,"type":"module","scripts":{"dev":"vite","build":"tsc && vite build","preview":"vite preview","test":"vitest run","lint":"echo \"lint\"","mock:backend":"tsx scripts/mock-backend.ts"},"dependencies":{"@ant-design/icons":"^5.6.1","@crowdchess/contracts":"workspace:*","@crowdchess/modes":"workspace:*","@tanstack/react-query":"^5.106.1","antd":"^5.22.0","react":"^19.0.0","react-chessboard":"^5.12.1","react-dom":"^19.0.0","react-router-dom":"^7.1.0","zod":"^3.25.76"},"devDependencies":{"@crowdchess/chess":"workspace:*","@testing-library/dom":"^10.4.2","@testing-library/jest-dom":"^7.0.1","@testing-library/react":"^16.3.3","@testing-library/user-event":"^14.6.8","@types/react":"^19.0.0","@types/react-dom":"^19.0.0","@types/ws":"^8.18.2","@vitejs/plugin-react":"^4.3.0","jsdom":"^31.0.0","tsx":"^4.23.15","typescript":"^5.7.2","vite":"^6.0.0","vitest":"^3.2.7","ws":"^8.22.1"}}
+{
+  "name": "@crowdchess/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "lint": "echo \"lint\"",
+    "mock:backend": "tsx scripts/mock-backend.ts"
+  },
+  "dependencies": {
+    "@ant-design/icons": "^5.6.1",
+    "@crowdchess/contracts": "workspace:*",
+    "@crowdchess/modes": "workspace:*",
+    "@tanstack/react-query": "^5.106.1",
+    "antd": "^5.22.0",
+    "react": "^19.0.0",
+    "react-chessboard": "^5.12.1",
+    "react-dom": "^19.0.0",
+    "react-router-dom": "^7.1.0",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@crowdchess/chess": "workspace:*",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^7.0.1",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.8",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^4.3.0",
+    "jsdom": "^31.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.0",
+    "vitest": "^3.2.7",
+    "ws": "^8.22.1"
+  }
+}

@@ -1,6 +1,7 @@
 import { Component, type ReactNode } from 'react'
 import { Chessboard } from 'react-chessboard'
-import { palette } from '../theme/theme'
+import { useTheme } from '../theme/ThemeProvider'
+import { colors, cssVar } from '../theme/tokens'
 
 export interface ChessBoardViewProps {
   fen: string
@@ -28,7 +29,7 @@ class BoardBoundary extends Component<{ resetKey: string; fen: string; children:
   render() {
     if (!this.state.failed) return this.props.children
     return (
-      <div role="alert" style={{ padding: 16, border: `1px dashed ${palette.border}`, borderRadius: 8 }}>
+      <div role="alert" style={{ padding: 16, border: `1px dashed ${cssVar.border}`, borderRadius: cssVar.radiusMd }}>
         <div>The board could not be drawn here. The position is:</div>
         <code style={{ wordBreak: 'break-all' }}>{this.props.fen}</code>
       </div>
@@ -38,9 +39,11 @@ class BoardBoundary extends Component<{ resetKey: string; fen: string; children:
 
 /** A read-only board that mirrors the position Lichess reports. Nothing here can make a move. */
 export function ChessBoardView({ fen, orientation, highlight, animate = true }: ChessBoardViewProps) {
-  const arrow = highlight && /^[a-h][1-8][a-h][1-8]/.test(highlight) ? [{ startSquare: highlight.slice(0, 2), endSquare: highlight.slice(2, 4), color: palette.primary }] : []
+  const { mode } = useTheme()
+  // SVG attributes take a literal colour (not a CSS variable), so the arrow reads the token value directly.
+  const arrow = highlight && /^[a-h][1-8][a-h][1-8]/.test(highlight) ? [{ startSquare: highlight.slice(0, 2), endSquare: highlight.slice(2, 4), color: colors[mode].action }] : []
   return (
-    <div role="img" aria-label={`Chess board, ${orientation} at the bottom`} data-fen={fen} data-orientation={orientation} style={{ maxWidth: 560, width: '100%' }}>
+    <div role="img" aria-label={`Chess board, ${orientation} at the bottom`} data-fen={fen} data-orientation={orientation} className="cc-board">
       <BoardBoundary resetKey={fen + orientation} fen={fen}>
       <Chessboard
         options={{
@@ -50,9 +53,9 @@ export function ChessBoardView({ fen, orientation, highlight, animate = true }: 
           allowDragging: false,
           allowDrawingArrows: false,
           arrows: arrow,
-          darkSquareStyle: { backgroundColor: palette.primary },
-          lightSquareStyle: { backgroundColor: '#ebe6d6' },
-          boardStyle: { borderRadius: 8, overflow: 'hidden' },
+          darkSquareStyle: { backgroundColor: cssVar.boardDark },
+          lightSquareStyle: { backgroundColor: cssVar.boardLight },
+          boardStyle: { borderRadius: cssVar.radiusMd, overflow: 'hidden' },
           showAnimations: animate,
           animationDurationInMs: 200,
         }}

@@ -1,6 +1,7 @@
 import { ReloadOutlined } from '@ant-design/icons'
 import type { Broadcast } from '@crowdchess/contracts'
-import { Alert, Button, Empty, Space, Spin, Table, Tag, Typography } from 'antd'
+import { Alert, Button, Empty, Space, Spin, Table, Typography } from 'antd'
+import { Pill, type Tone } from '../components/Pill'
 import { ApiError } from '../api/client'
 import { useBroadcasts } from '../hooks/useApi'
 
@@ -13,11 +14,11 @@ export interface BroadcastSelectProps {
   onReconnect: () => void
 }
 
-const STATUS_TAG = {
-  active: { color: 'green', text: 'Live now' },
-  upcoming: { color: 'blue', text: 'Upcoming' },
-  completed: { color: 'default', text: 'Ended' },
-} as const
+const STATUS_TAG: Record<Broadcast['status'], { tone: Tone; text: string }> = {
+  active: { tone: 'success', text: 'Live now' },
+  upcoming: { tone: 'info', text: 'Upcoming' },
+  completed: { tone: 'neutral', text: 'Ended' },
+}
 
 /** Step 2: choose the broadcast whose chat the audience will use. */
 export function BroadcastSelect({ value, onChange, onBack, onNext, onReconnect }: BroadcastSelectProps) {
@@ -78,7 +79,7 @@ export function BroadcastSelect({ value, onChange, onBack, onNext, onReconnect }
         }}
         columns={[
           { title: 'Broadcast', dataIndex: 'title', render: (title: string, row) => <span>{title || row.id}{!row.liveChatId && <Typography.Text type="secondary"> — chat unavailable</Typography.Text>}</span> },
-          { title: 'Status', dataIndex: 'status', width: 130, render: (s: Broadcast['status']) => <Tag color={STATUS_TAG[s].color}>{STATUS_TAG[s].text}</Tag> },
+          { title: 'Status', dataIndex: 'status', width: 130, render: (s: Broadcast['status']) => <Pill tone={STATUS_TAG[s].tone} dot={s === 'active' ? 'live' : false}>{STATUS_TAG[s].text}</Pill> },
           {
             title: 'Starts',
             dataIndex: 'scheduledStartTime',

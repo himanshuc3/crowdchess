@@ -1,4 +1,15 @@
-/* Only what Ant Design's tokens do not cover. Colours come from the theme (src/theme/theme.ts). */
+/*
+ * Layout, state styling and interaction for the app, written entirely in design tokens.
+ * No value here is a colour, radius or size of its own: everything is `var(--cc-*)`, defined in
+ * src/theme/tokens.ts and written onto :root by ThemeProvider. Ant Design's own components are
+ * themed from the same tokens in src/theme/theme.ts.
+ */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
 html,
 body,
 #root {
@@ -7,19 +18,272 @@ body,
 }
 
 body {
-  background: #f4f1ea;
+  background: var(--cc-ground);
+  color: var(--cc-ink);
+  font-family: var(--cc-font);
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Numbers that change (timers, counts, percentages) must not make their neighbours jump. */
+.ant-statistic-content,
+.ant-table,
+.ant-progress-text,
+.cc-pill,
+code {
+  font-variant-numeric: tabular-nums;
+}
+
+code,
+.cc-mono {
+  font-family: var(--cc-font-mono);
+  font-size: 0.92em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--cc-action);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--cc-action-soft);
+  color: var(--cc-ink);
+}
+
+/* ─── Frame ─── */
+
+.cc-header {
+  border-bottom: 1px solid var(--cc-border-subtle);
+}
+
+.cc-sider {
+  border-right: 1px solid var(--cc-border-subtle);
+}
+
+.cc-content {
+  width: 100%;
+  max-width: var(--cc-content-max);
+  margin: 0 auto;
+  padding: var(--cc-space-5);
+}
+
+.cc-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--cc-space-3);
+  color: inherit;
+}
+
+/* The mark is four squares of the board, drawn from the board tokens. */
+.cc-brand-mark {
+  display: grid;
+  grid-template: 1fr 1fr / 1fr 1fr;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--cc-radius-sm);
+  overflow: hidden;
+  flex: none;
+}
+.cc-brand-mark i:nth-child(1),
+.cc-brand-mark i:nth-child(4) {
+  background: var(--cc-board-light);
+}
+.cc-brand-mark i:nth-child(2),
+.cc-brand-mark i:nth-child(3) {
+  background: var(--cc-board-dark);
+}
+
+.cc-brand-name {
+  font-size: var(--cc-text-lg);
+  font-weight: var(--cc-weight-strong);
+  letter-spacing: -0.01em;
+}
+
+/* ─── Page structure ─── */
+
+.cc-page {
+  display: grid;
+  gap: var(--cc-space-5);
+}
+
+.cc-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--cc-space-3);
+}
+
+.cc-page-head h2.ant-typography {
+  margin: 0;
+  font-size: var(--cc-text-xxl);
+  letter-spacing: -0.02em;
+}
+
+.cc-eyebrow {
+  display: block;
+  margin-bottom: var(--cc-space-1);
+  color: var(--cc-ink-muted);
+  font-size: var(--cc-text-xs);
+  font-weight: var(--cc-weight-medium);
+}
+
+.cc-board {
+  width: 100%;
+  max-width: var(--cc-board-max);
+}
+
+/* ─── Panels (Ant Design cards) ─── */
+
+.ant-card {
+  border: 1px solid var(--cc-border-subtle);
+}
+.ant-card .ant-card-head {
+  min-height: 48px;
+  border-bottom: 1px solid var(--cc-border-subtle);
+}
+.ant-card .ant-card-head-title {
+  font-weight: var(--cc-weight-strong);
+}
+.ant-card .ant-card-body {
+  padding: var(--cc-space-5);
+}
+
+/* A long title and its extra (a pill) wrap instead of cutting the title short. */
+.ant-card .ant-card-head-wrapper {
+  flex-wrap: wrap;
+  gap: var(--cc-space-1) var(--cc-space-3);
+  padding-block: var(--cc-space-2);
+}
+.ant-card .ant-card-head-title {
+  flex: none;
+  overflow: visible;
+  text-overflow: clip;
+}
+.ant-card .ant-card-extra {
+  margin-inline-start: auto;
+  padding: 0;
+}
+
+/* ─── Tables ─── */
+
+.ant-table-thead > tr > th {
+  font-size: var(--cc-text-xs);
+  font-weight: var(--cc-weight-medium);
+}
+
+.ant-table-tbody > tr.candidate-chosen > td {
+  background: var(--cc-action-soft);
+}
+
+/* ─── Pills: a state label, tinted by tone ─── */
+
+.cc-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cc-space-2);
+  padding: 2px var(--cc-space-3);
+  border-radius: 999px;
+  font-size: var(--cc-text-xs);
+  font-weight: var(--cc-weight-medium);
+  line-height: 20px;
+  white-space: nowrap;
+  color: var(--cc-neutral-fg);
+  background: var(--cc-neutral-bg);
+}
+.cc-pill[data-size='lg'] {
+  padding: var(--cc-space-1) var(--cc-space-4);
+  font-size: var(--cc-text-sm);
+  line-height: 24px;
+}
+.cc-pill[data-tone='info'] {
+  color: var(--cc-info-fg);
+  background: var(--cc-info-bg);
+}
+.cc-pill[data-tone='success'] {
+  color: var(--cc-success-fg);
+  background: var(--cc-success-bg);
+}
+.cc-pill[data-tone='attention'] {
+  color: var(--cc-attention-fg);
+  background: var(--cc-attention-bg);
+}
+.cc-pill[data-tone='warning'] {
+  color: var(--cc-warning-fg);
+  background: var(--cc-warning-bg);
+}
+.cc-pill[data-tone='danger'] {
+  color: var(--cc-danger-fg);
+  background: var(--cc-danger-bg);
+}
+.cc-pill[data-dot]::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+.cc-pill[data-dot='live']::before {
+  animation: cc-pulse 2s var(--cc-motion-ease) infinite;
+}
+
+@keyframes cc-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* ─── Interaction: controls answer the pointer ─── */
+
+.ant-btn,
+.ant-menu-item,
+.ant-card,
+.ant-table-row {
+  transition:
+    background-color var(--cc-motion-fast) var(--cc-motion-ease),
+    border-color var(--cc-motion-fast) var(--cc-motion-ease),
+    color var(--cc-motion-fast) var(--cc-motion-ease),
+    transform var(--cc-motion-fast) var(--cc-motion-ease);
+}
+.ant-btn:not(:disabled):active {
+  transform: translateY(1px);
+}
+
+/* A control for choosing the colour mode. */
+.cc-theme-toggle .ant-segmented-item-label {
+  min-width: 28px;
+  padding: 0 var(--cc-space-1);
 }
 
 @media (max-width: 575px) {
-  .app-tagline {
+  .app-tagline,
+  .cc-account-name {
     display: none;
+  }
+  .cc-header {
+    padding-inline: var(--cc-space-4) !important;
+  }
+  .cc-content {
+    /* Room above the page for the sidebar toggle, which floats at the top left on a phone. */
+    padding: calc(var(--cc-space-7) + var(--cc-space-2)) var(--cc-space-4) var(--cc-space-4);
+  }
+  .cc-sider .ant-layout-sider-zero-width-trigger {
+    top: var(--cc-space-2); /* the sider starts below the header */
+    border: 1px solid var(--cc-border-subtle);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }

@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useDevLogin, useMe } from '../hooks/useApi'
 import { readLastSession } from '../hooks/useLastSession'
+import { ThemeToggle } from './ThemeToggle'
 
 const { Header, Sider, Content } = Layout
 
@@ -20,20 +21,25 @@ export function AppLayout() {
 
   return (
     <Layout style={{ minHeight: '100vh' }}>
-      <Header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--ant-color-border-secondary, #e8e4d9)' }}>
-        <Link to="/setup" aria-label="CrowdChess home" style={{ display: 'flex', alignItems: 'baseline', gap: 10, color: 'inherit' }}>
-          <Typography.Text strong style={{ fontSize: 18, letterSpacing: '-0.01em' }}>
-            CrowdChess
-          </Typography.Text>
+      <Header className="cc-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <Link to="/setup" aria-label="CrowdChess home" className="cc-brand">
+          <span className="cc-brand-mark" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+            <i />
+          </span>
+          <span className="cc-brand-name">CrowdChess</span>
           <Typography.Text type="secondary" className="app-tagline">
             Streamer dashboard
           </Typography.Text>
         </Link>
-        <Space>
+        <Space size="middle">
+          <ThemeToggle />
           {me.data ? (
             <Space data-testid="account">
               <UserOutlined />
-              <Typography.Text>{me.data.displayName}</Typography.Text>
+              <Typography.Text className="cc-account-name">{me.data.displayName}</Typography.Text>
             </Space>
           ) : (
             // Real streamer sign-in is not built yet. The button shows in `vite dev`, and in a build made
@@ -51,10 +57,11 @@ export function AppLayout() {
           collapsible
           collapsed={collapsed}
           onCollapse={setCollapsed}
-          breakpoint="lg"
+          breakpoint="md"
+          collapsedWidth={0}
           width={220}
           theme="light"
-          style={{ borderRight: '1px solid var(--ant-color-border-secondary, #e8e4d9)' }}
+          className="cc-sider"
         >
           <Menu
             mode="inline"
@@ -72,7 +79,7 @@ export function AppLayout() {
             ]}
           />
         </Sider>
-        <Content style={{ padding: 24, maxWidth: 1280, width: '100%', margin: '0 auto' }}>
+        <Content className="cc-content">
           <Outlet />
         </Content>
       </Layout>

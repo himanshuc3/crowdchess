@@ -1,5 +1,7 @@
 import type { GetSessionResponse } from '@crowdchess/contracts'
 import { Card, Col, Row, Typography } from 'antd'
+import { PageHeader } from '../components/PageHeader'
+import { space } from '../theme/tokens'
 import type { SessionAction } from '../api/client'
 import { ConnectionBadge } from '../components/ConnectionBadge'
 import { useSessionControl } from '../hooks/useApi'
@@ -40,20 +42,12 @@ function DashboardView({ animateBoard }: { animateBoard: boolean }) {
   const leading = round?.candidates.length ? [...round.candidates].sort((a, b) => b.submissionCount - a.submissionCount)[0] : null
 
   return (
-    <div style={{ display: 'grid', gap: 24 }}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', justifyContent: 'space-between' }}>
-        <div>
-          <Typography.Title level={2} style={{ marginBottom: 4 }}>
-            Live dashboard
-          </Typography.Title>
-          <Typography.Text type="secondary">{state.mode.replace('_', ' ').toLowerCase()} mode</Typography.Text>
-        </div>
-        <ConnectionBadge state={connection} />
-      </div>
+    <div className="cc-page">
+      <PageHeader eyebrow={`${state.mode.replace('_', ' ').toLowerCase()} mode`} title="Live dashboard" extra={<ConnectionBadge state={connection} />} />
 
       <ConnectionAlert />
 
-      <Row gutter={[24, 24]}>
+      <Row gutter={[space[5], space[5]]}>
         <Col xs={24} lg={13}>
           <Card title="Board" extra={game ? <Typography.Text type="secondary">{game.turn === game.botColor ? 'Viewers to move' : 'You to move'}</Typography.Text> : null}>
             {game ? (
@@ -62,7 +56,7 @@ function DashboardView({ animateBoard }: { animateBoard: boolean }) {
               <Typography.Text type="secondary">The board appears when the game starts, after the bot accepts your challenge.</Typography.Text>
             )}
           </Card>
-          <Card title="Moves" style={{ marginTop: 24 }}>
+          <Card title="Moves" style={{ marginTop: 'var(--cc-space-5)' }}>
             <MoveHistory moves={game?.moveList ?? []} />
           </Card>
         </Col>
@@ -76,18 +70,18 @@ function DashboardView({ animateBoard }: { animateBoard: boolean }) {
               onAction={(action: SessionAction) => control.mutate({ id: state.sessionId, action })}
             />
           </Card>
-          <Card title="This round" style={{ marginTop: 24 }} extra={<SelectionRule mode={state.mode} settings={state.settings} />}>
+          <Card title="This round" style={{ marginTop: 'var(--cc-space-5)' }} extra={<SelectionRule mode={state.mode} settings={state.settings} />}>
             <RoundTimer round={round} />
             <div style={{ marginTop: 16 }}>
               <CandidateList candidates={round?.candidates ?? []} totalSubmissions={round?.totalSubmissions ?? 0} chosenUci={open ? null : round?.selectedMove} open={Boolean(open)} chaos={state.mode === 'CHAOS' ? { weighting: state.settings.chaosWeighting } : null} />
             </div>
           </Card>
           {state.mode === 'BATTLE_ROYALE' && (
-            <Card title="Leaderboard" style={{ marginTop: 24 }}>
+            <Card title="Leaderboard" style={{ marginTop: 'var(--cc-space-5)' }}>
               <Leaderboard entries={state.leaderboard} />
             </Card>
           )}
-          <Card title="How viewers play" style={{ marginTop: 24 }}>
+          <Card title="How viewers play" style={{ marginTop: 'var(--cc-space-5)' }}>
             <HowToPlay mode={state.mode} />
           </Card>
         </Col>

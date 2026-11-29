@@ -1,5 +1,6 @@
 import type { Broadcast } from '@crowdchess/contracts'
-import { Alert, Button, Card, Form, Input, Steps, Typography } from 'antd'
+import { Alert, Button, Card, Form, Input, Steps } from 'antd'
+import { PageHeader } from '../components/PageHeader'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { z } from 'zod'
@@ -34,15 +35,11 @@ export function SetupPage() {
   }
 
   return (
-    <div style={{ display: 'grid', gap: 24 }}>
-      <div>
-        <Typography.Title level={2} style={{ marginBottom: 4 }}>
-          Set up a session
-        </Typography.Title>
-        <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-          Connect your channel, choose the broadcast your viewers are in, and pick how they play.
-        </Typography.Paragraph>
-      </div>
+    <div className="cc-page">
+      <PageHeader
+        title="Set up a session"
+        description="Connect your channel, choose the broadcast your viewers are in, and pick how they play."
+      />
 
       {signedOut && <Alert type="warning" showIcon message="You are not signed in" description="Sign in to set up a session." />}
 
@@ -56,7 +53,7 @@ export function SetupPage() {
             { title: 'Pick a mode' },
             { title: 'Start' },
           ]}
-          style={{ marginBottom: 32 }}
+          style={{ marginBottom: 'var(--cc-space-6)' }}
         />
 
         {step === 0 && <YouTubeConnect onContinue={() => afterConnect(false)} onSkip={() => afterConnect(true)} />}

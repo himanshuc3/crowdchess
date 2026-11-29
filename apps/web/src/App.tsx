@@ -1,5 +1,4 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ConfigProvider } from 'antd'
 import { useState } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { AppLayout } from './components/AppLayout'
@@ -7,7 +6,7 @@ import { DashboardPage } from './pages/DashboardPage'
 import { NotFoundPage } from './pages/NotFoundPage'
 import { OAuthCallbackPage } from './pages/OAuthCallbackPage'
 import { SetupPage } from './pages/SetupPage'
-import { appTheme } from './theme/theme'
+import { ThemeProvider } from './theme/ThemeProvider'
 
 export function createQueryClient() {
   return new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false } } })
@@ -17,7 +16,7 @@ export function createQueryClient() {
 export function App({ queryClient }: { queryClient?: QueryClient }) {
   const [client] = useState(() => queryClient ?? createQueryClient())
   return (
-    <ConfigProvider theme={appTheme}>
+    <ThemeProvider>
       <QueryClientProvider client={client}>
         <Routes>
           <Route element={<AppLayout />}>
@@ -29,6 +28,6 @@ export function App({ queryClient }: { queryClient?: QueryClient }) {
           </Route>
         </Routes>
       </QueryClientProvider>
-    </ConfigProvider>
+    </ThemeProvider>
   )
 }

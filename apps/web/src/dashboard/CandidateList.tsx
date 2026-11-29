@@ -1,7 +1,8 @@
 import type { CandidateSummary } from '@crowdchess/contracts'
 import { chaosOdds } from '@crowdchess/modes'
-import { Empty, Progress, Table, Tag, Typography } from 'antd'
-import { palette } from '../theme/theme'
+import { Empty, Progress, Table, Typography } from 'antd'
+import { Pill } from '../components/Pill'
+import { cssVar } from '../theme/tokens'
 
 export interface CandidateListProps {
   candidates: CandidateSummary[]
@@ -47,9 +48,9 @@ export function CandidateList({ candidates, totalSubmissions, chosenUci, open, c
             <span>
               <Typography.Text strong>{san}</Typography.Text>{' '}
               {c.canonicalUci === chosenUci ? (
-                <Tag color="green">Chosen</Tag>
+                <Pill tone="success">Chosen</Pill>
               ) : chosenUci || chaos ? null : c.submissionCount === top ? (
-                <Tag color={leaders > 1 ? 'gold' : 'green'}>{leaders > 1 ? 'Tied' : 'Leading'}</Tag>
+                <Pill tone={leaders > 1 ? 'attention' : 'success'}>{leaders > 1 ? 'Tied' : 'Leading'}</Pill>
               ) : null}
             </span>
           ),
@@ -61,10 +62,10 @@ export function CandidateList({ candidates, totalSubmissions, chosenUci, open, c
           render: (_, c, i) => {
             if (chaos) {
               const chance = Math.round(odds[i] * 100)
-              return <Progress percent={chance} size="small" strokeColor={palette.primary} aria-label={`${c.san}: ${chance}% chance of being picked`} />
+              return <Progress percent={chance} size="small" strokeColor={cssVar.action} aria-label={`${c.san}: ${chance}% chance of being picked`} />
             }
             const share = totalSubmissions > 0 ? Math.round((c.submissionCount / totalSubmissions) * 100) : 0
-            return <Progress percent={share} size="small" strokeColor={palette.primary} aria-label={`${c.san}: ${share}% of viewers`} />
+            return <Progress percent={share} size="small" strokeColor={cssVar.action} aria-label={`${c.san}: ${share}% of viewers`} />
           },
         },
       ]}

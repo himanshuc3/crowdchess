@@ -1,6 +1,6 @@
 # CrowdChess
 
-*A live-stream audience becomes the opponent.*
+_A live-stream audience becomes the opponent._
 
 CrowdChess turns a livestream audience from passive viewers into an active chess opponent. A streamer connects a YouTube channel, starts a session, and plays a normal game against a dedicated CrowdChess bot account on Lichess. Viewers submit candidate moves through YouTube Live Chat. CrowdChess parses and validates those moves, runs one of three game-mode strategies, selects a move, submits it through the Lichess Bot API, and reconciles the resulting game state.
 
@@ -101,17 +101,17 @@ docker compose --profile e2e down
 
 ## Environment variables
 
-| Variable | Needed for | Notes |
-| --- | --- | --- |
-| `DATABASE_URL`, `REDIS_URL` | always | defaults in `.env.example`; compose overrides them with the service names |
-| `JWT_SECRET` | sign-in | 32+ characters (`openssl rand -hex 32`); required when `NODE_ENV=production` |
-| `ENCRYPTION_KEY` | YouTube | 32+ characters; the master key that wraps the per-token keys protecting stored refresh tokens |
-| `CORS_ORIGINS` | browsers | where the dashboard is served from (default `http://localhost:3000`); also the CSRF allow-list |
-| `LICHESS_BOT_TOKEN` | playing | token of a Lichess **bot** account with the `bot:play` scope |
-| `LICHESS_BASE_URL` | tests | point at a mock; default https://lichess.org |
-| `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REDIRECT_URI` | YouTube | Google OAuth client; redirect `http://localhost:3000/oauth/youtube` |
-| `YOUTUBE_API_BASE_URL`, `YOUTUBE_TOKEN_URL` | tests | point at a mock |
-| `PORT`, `NODE_ENV` | | defaults 3001 / development |
+| Variable                                                             | Needed for | Notes                                                                                          |
+| -------------------------------------------------------------------- | ---------- | ---------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`, `REDIS_URL`                                          | always     | defaults in `.env.example`; compose overrides them with the service names                      |
+| `JWT_SECRET`                                                         | sign-in    | 32+ characters (`openssl rand -hex 32`); required when `NODE_ENV=production`                   |
+| `ENCRYPTION_KEY`                                                     | YouTube    | 32+ characters; the master key that wraps the per-token keys protecting stored refresh tokens  |
+| `CORS_ORIGINS`                                                       | browsers   | where the dashboard is served from (default `http://localhost:3000`); also the CSRF allow-list |
+| `LICHESS_BOT_TOKEN`                                                  | playing    | token of a Lichess **bot** account with the `bot:play` scope                                   |
+| `LICHESS_BASE_URL`                                                   | tests      | point at a mock; default https://lichess.org                                                   |
+| `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REDIRECT_URI` | YouTube    | Google OAuth client; redirect `http://localhost:3000/oauth/youtube`                            |
+| `YOUTUBE_API_BASE_URL`, `YOUTUBE_TOKEN_URL`                          | tests      | point at a mock                                                                                |
+| `PORT`, `NODE_ENV`                                                   |            | defaults 3001 / development                                                                    |
 
 ## Demo guide (Appendix B)
 
@@ -146,11 +146,11 @@ See [PLAN.md](./PLAN.md) for the full implementation plan and [STEPS_KIRO.md](./
 
 ## Game Modes
 
-| Mode | Input | Selection | Viewer Reward |
-| --- | --- | --- | --- |
-| Democracy | Propose (same move = support) | Most viewers proposing a move | Optional participation stats |
-| Battle Royale | Propose move | Most-supported candidate | Points for winning submission |
-| Chaos | Propose move | Random legal candidate | Optional participation stats |
+| Mode          | Input                         | Selection                     | Viewer Reward                 |
+| ------------- | ----------------------------- | ----------------------------- | ----------------------------- |
+| Democracy     | Propose (same move = support) | Most viewers proposing a move | Optional participation stats  |
+| Battle Royale | Propose move                  | Most-supported candidate      | Points for winning submission |
+| Chaos         | Propose move                  | Random legal candidate        | Optional participation stats  |
 
 ## License
 

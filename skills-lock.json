@@ -1,17 +1,17 @@
 {
-  "version": 1,
+  "version": 2,
   "skills": {
     "design-taste-frontend": {
       "source": "Leonxlnx/taste-skill",
       "sourceType": "github",
       "skillPath": "skills/taste-skill/SKILL.md",
-      "computedHash": "23b3930015c478034b222e1a015da03a962c8ab48aee9fb4f3f69d977034feaa"
+      "computedHash": "bd5046fbf50f6622d48f39686e0e4ab81929bb60ed23d3f9a2eb7ac61e3a46da"
     },
     "fastify-best-practise": {
       "source": "TheCodePace/fastify-skills",
       "sourceType": "github",
       "skillPath": "skills/fastify-best-practise/SKILL.md",
-      "computedHash": "68258839d8ad9ff447c29d1351b23c613638983d51b8a5678677fb4105fc6df2"
+      "computedHash": "c3483a02438afc4687355eaff4776301db07639a3decc37c548596091be372ba"
     }
   }
 }

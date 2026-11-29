@@ -1,5 +1,6 @@
 import { PauseCircleOutlined, PlayCircleOutlined, StopOutlined } from '@ant-design/icons'
-import { Alert, Button, Popconfirm, Space, Tag, Typography } from 'antd'
+import { Alert, Button, Popconfirm, Space, Typography } from 'antd'
+import { Pill } from '../components/Pill'
 import type { SessionAction } from '../api/client'
 import { statusInfo } from './status'
 
@@ -28,9 +29,9 @@ export function SessionControls({ status, pending = null, error, onAction }: Ses
   return (
     <Space direction="vertical" size={12} style={{ width: '100%' }}>
       <div>
-        <Tag color={info.color} data-testid="session-status" style={{ fontSize: 14, padding: '2px 10px' }}>
+        <Pill tone={info.tone} dot={info.ended ? true : 'live'} size="lg" data-testid="session-status">
           {info.text}
-        </Tag>
+        </Pill>
       </div>
 
       {actions.length === 0 ? (
