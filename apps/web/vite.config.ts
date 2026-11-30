@@ -1,4 +1,6 @@
+import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 
 // The API (port 3001 by default) is proxied so the browser sees one origin: the session cookie
@@ -6,7 +8,8 @@ import { defineConfig } from 'vitest/config'
 const api = process.env.VITE_API_TARGET ?? 'http://localhost:3001'
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
+  resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   server: {
     port: 3000,
     proxy: {

@@ -1,6 +1,8 @@
 import type { GetSessionResponse } from '@crowdchess/contracts'
+import { BulbOutlined, HistoryOutlined, TeamOutlined } from '@ant-design/icons'
 import { Card, Col, Row, Typography } from 'antd'
 import { PageHeader } from '../components/PageHeader'
+import { StatCard } from '../components/StatCard'
 import { space } from '../theme/tokens'
 import type { SessionAction } from '../api/client'
 import { ConnectionBadge } from '../components/ConnectionBadge'
@@ -46,6 +48,12 @@ function DashboardView({ animateBoard }: { animateBoard: boolean }) {
       <PageHeader eyebrow={`${state.mode.replace('_', ' ').toLowerCase()} mode`} title="Live dashboard" extra={<ConnectionBadge state={connection} />} />
 
       <ConnectionAlert />
+
+      <div className="cc-stats">
+        <StatCard title="Moves played" value={game?.moveList.length ?? 0} hint="in this game" icon={<HistoryOutlined />} />
+        <StatCard title="Moves proposed" value={round?.candidates.length ?? 0} hint="in this round" icon={<BulbOutlined />} />
+        <StatCard title="Viewers backing" value={round?.totalSubmissions ?? 0} hint="votes in this round" icon={<TeamOutlined />} />
+      </div>
 
       <Row gutter={[space[5], space[5]]}>
         <Col xs={24} lg={13}>

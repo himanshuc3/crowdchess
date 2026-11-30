@@ -1,6 +1,5 @@
 import { Component, type ReactNode } from 'react'
 import { Chessboard } from 'react-chessboard'
-import { useTheme } from '../theme/ThemeProvider'
 import { colors, cssVar } from '../theme/tokens'
 
 export interface ChessBoardViewProps {
@@ -39,9 +38,8 @@ class BoardBoundary extends Component<{ resetKey: string; fen: string; children:
 
 /** A read-only board that mirrors the position Lichess reports. Nothing here can make a move. */
 export function ChessBoardView({ fen, orientation, highlight, animate = true }: ChessBoardViewProps) {
-  const { mode } = useTheme()
-  // SVG attributes take a literal colour (not a CSS variable), so the arrow reads the token value directly.
-  const arrow = highlight && /^[a-h][1-8][a-h][1-8]/.test(highlight) ? [{ startSquare: highlight.slice(0, 2), endSquare: highlight.slice(2, 4), color: colors[mode].action }] : []
+  // SVG attributes take a literal colour (not a CSS variable), so the arrow takes the token's value directly.
+  const arrow = highlight && /^[a-h][1-8][a-h][1-8]/.test(highlight) ? [{ startSquare: highlight.slice(0, 2), endSquare: highlight.slice(2, 4), color: colors.boardArrow }] : []
   return (
     <div role="img" aria-label={`Chess board, ${orientation} at the bottom`} data-fen={fen} data-orientation={orientation} className="cc-board">
       <BoardBoundary resetKey={fen + orientation} fen={fen}>

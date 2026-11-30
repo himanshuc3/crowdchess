@@ -33,7 +33,6 @@ const SessionControlResponseSchema = z.object({
 export type SessionControlResponse = z.infer<typeof SessionControlResponseSchema>
 
 const MeResponseSchema = z.object({ user: z.object({ id: z.string().uuid(), displayName: z.string() }) })
-export type Me = z.infer<typeof MeResponseSchema>['user']
 
 export type SessionAction = 'start' | 'pause' | 'resume' | 'stop'
 

@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Route, Routes } from 'react-router-dom'
 import { AppLayout } from './components/AppLayout'
 import { DashboardPage } from './pages/DashboardPage'
+import { HomePage } from './pages/HomePage'
 import { NotFoundPage } from './pages/NotFoundPage'
 import { OAuthCallbackPage } from './pages/OAuthCallbackPage'
 import { SetupPage } from './pages/SetupPage'
@@ -19,8 +20,8 @@ export function App({ queryClient }: { queryClient?: QueryClient }) {
     <ThemeProvider>
       <QueryClientProvider client={client}>
         <Routes>
+          <Route index element={<HomePage />} />
           <Route element={<AppLayout />}>
-            <Route index element={<Navigate to="/setup" replace />} />
             <Route path="setup" element={<SetupPage />} />
             <Route path="oauth/youtube" element={<OAuthCallbackPage />} />
             <Route path="dashboard/:sessionId" element={<DashboardPage />} />

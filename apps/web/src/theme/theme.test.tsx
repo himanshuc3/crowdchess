@@ -1,9 +1,9 @@
 import { render, screen } from '@testing-library/react'
 import { Button, ConfigProvider, theme } from 'antd'
 import { describe, expect, it } from 'vitest'
-import { appTheme, buildAntTheme } from './theme'
+import { appTheme } from './theme'
 import { ThemeProvider } from './ThemeProvider'
-import { colors, cssVar, cssVariables, type ColorToken, type ThemeMode } from './tokens'
+import { colors, cssVar, cssVariables, type ColorToken } from './tokens'
 
 function Probe() {
   const { token } = theme.useToken()
@@ -24,21 +24,17 @@ const hue = (hex: string) => {
   const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4
   return (h * 60 + 360) % 360
 }
+const isHex = (v: string) => /^#[0-9a-f]{6}$/i.test(v)
 
 describe('design tokens', () => {
-  it('define the same roles in every mode', () => {
-    expect(Object.keys(colors.dark).sort()).toEqual(Object.keys(colors.light).sort())
-  })
-
   it('are written as --cc-* custom properties, one per role', () => {
-    const css = cssVariables('light')
-    for (const key of Object.keys(colors.light)) {
+    const css = cssVariables()
+    for (const [key, value] of Object.entries(colors)) {
       const name = key.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)
-      expect(css).toContain(`--cc-${name}: ${colors.light[key as ColorToken]};`)
+      expect(css).toContain(`--cc-${name}: ${value};`)
     }
-    expect(css).toContain('--cc-radius-md: 8px;')
+    expect(css).toContain('--cc-radius-md: 10px;')
     expect(css).toContain('color-scheme: light;')
-    expect(cssVariables('dark')).toContain('color-scheme: dark;')
   })
 
   it('are reachable from TypeScript as var() references', () => {
@@ -47,41 +43,38 @@ describe('design tokens', () => {
     expect(cssVar.radiusMd).toBe('var(--cc-radius-md)')
   })
 
-  it('keep violet out of the palette (hues 270 to 330 degrees), in every mode', () => {
-    for (const mode of ['light', 'dark'] as ThemeMode[]) {
-      for (const [name, value] of Object.entries(colors[mode])) {
-        const [r, g, b] = [1, 3, 5].map((i) => parseInt(value.slice(i, i + 2), 16))
-        const grey = Math.max(r, g, b) - Math.min(r, g, b) < 12
-        if (grey) continue
-        expect(hue(value) >= 270 && hue(value) <= 330, `${mode}.${name} is violet`).toBe(false)
-      }
+  it('keep violet out of the palette (hues 270 to 330 degrees)', () => {
+    for (const [name, value] of Object.entries(colors)) {
+      if (!isHex(value)) continue
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(value.slice(i, i + 2), 16))
+      if (Math.max(r, g, b) - Math.min(r, g, b) < 12) continue // a grey has no hue
+      expect(hue(value) >= 270 && hue(value) <= 330, `${name} is violet`).toBe(false)
     }
   })
 
-  it.each(['light', 'dark'] as ThemeMode[])('keep text readable in %s mode (WCAG AA, 4.5:1)', (mode) => {
-    const c = colors[mode]
-    expect(ratio(c.ink, c.ground)).toBeGreaterThan(4.5)
-    expect(ratio(c.ink, c.surface)).toBeGreaterThan(4.5)
-    expect(ratio(c.inkMuted, c.ground)).toBeGreaterThan(4.5)
-    expect(ratio(c.inkMuted, c.surface)).toBeGreaterThan(4.5)
+  it('keep text readable (WCAG AA, 4.5:1)', () => {
+    const c = colors
+    for (const ground of [c.canvas, c.surface]) {
+      expect(ratio(c.ink, ground)).toBeGreaterThan(4.5)
+      expect(ratio(c.inkMuted, ground)).toBeGreaterThan(4.5)
+    }
     expect(ratio(c.onAction, c.action)).toBeGreaterThan(4.5) // text on a primary button
-    expect(ratio(c.action, c.surface)).toBeGreaterThan(3) // links and focus rings on a card
+    expect(ratio(c.action, c.surface)).toBeGreaterThan(4.5) // links and the active menu item on a panel
+    expect(ratio(c.action, c.actionSoft)).toBeGreaterThan(4.5) // the active menu item on its tint
     for (const tone of ['neutral', 'info', 'success', 'attention', 'warning', 'danger'] as const) {
-      expect(ratio(c[`${tone}Fg` as ColorToken], c[`${tone}Bg` as ColorToken]), `${mode} ${tone} pill`).toBeGreaterThan(4.5)
+      expect(ratio(c[`${tone}Fg` as ColorToken], c[`${tone}Bg` as ColorToken]), `${tone} pill`).toBeGreaterThan(4.5)
     }
   })
 })
 
 describe('Ant Design theme', () => {
   it('is generated from the tokens, not written separately', () => {
-    for (const mode of ['light', 'dark'] as ThemeMode[]) {
-      const resolved = theme.getDesignToken(buildAntTheme(mode))
-      // In dark mode Ant Design re-derives the accent from our seed, so only light is compared exactly.
-      if (mode === 'light') expect(resolved.colorPrimary).toBe(colors.light.action)
-      expect(resolved.colorBgLayout).toBe(colors[mode].ground)
-      expect(resolved.colorText.toLowerCase()).toBe(colors[mode].ink)
-      expect(resolved.borderRadius).toBe(8)
-    }
+    const resolved = theme.getDesignToken(appTheme)
+    expect(resolved.colorPrimary).toBe(colors.action)
+    expect(resolved.colorBgLayout).toBe(colors.canvas)
+    expect(resolved.colorText.toLowerCase()).toBe(colors.ink)
+    expect(resolved.borderRadius).toBe(10)
+    expect(resolved.borderRadiusLG).toBe(16)
   })
 
   it('replaces Ant Design’s default tokens inside the provider', () => {
@@ -91,14 +84,14 @@ describe('Ant Design theme', () => {
       </ConfigProvider>,
     )
     const probe = screen.getByTestId('token')
-    expect(probe.dataset.primary).toBe(colors.light.action)
-    expect(probe.dataset.bg).toBe(colors.light.ground)
-    expect(probe.dataset.radius).toBe('8')
+    expect(probe.dataset.primary).toBe(colors.action)
+    expect(probe.dataset.bg).toBe(colors.canvas)
+    expect(probe.dataset.radius).toBe('10')
   })
 
   it('differs from the default theme (so the override is real)', () => {
     render(<Probe />)
-    expect(screen.getByTestId('token').dataset.primary).not.toBe(colors.light.action)
+    expect(screen.getByTestId('token').dataset.primary).not.toBe(colors.action)
   })
 
   it('reaches rendered components: a primary button is drawn in the accent colour', () => {
@@ -108,23 +101,20 @@ describe('Ant Design theme', () => {
       </ConfigProvider>,
     )
     const css = Array.from(document.querySelectorAll('style')).map((s) => s.textContent ?? '').join('\n')
-    expect(css.toLowerCase()).toContain(colors.light.action)
+    expect(css.toLowerCase()).toContain(colors.action)
     expect(appTheme.components?.Button?.primaryShadow).toBe('none')
-    expect(appTheme.components?.Layout?.siderBg).toBe(colors.light.surface)
+    expect(appTheme.components?.Layout?.siderBg).toBe(colors.surface)
   })
 })
 
 describe('ThemeProvider', () => {
-  it('writes the active mode’s tokens onto the page', () => {
-    window.localStorage.setItem('crowdchess.theme', 'dark')
+  it('writes the tokens onto the page and themes Ant Design with them', () => {
     render(
       <ThemeProvider>
         <Probe />
       </ThemeProvider>,
     )
-    const style = document.querySelector('style[data-cc-tokens]')!
-    expect(style.textContent).toContain(`--cc-ground: ${colors.dark.ground};`)
-    expect(screen.getByTestId('token').dataset.bg).toBe(colors.dark.ground)
-    window.localStorage.removeItem('crowdchess.theme')
+    expect(document.querySelector('style[data-cc-tokens]')!.textContent).toContain(`--cc-ground: ${colors.ground};`)
+    expect(screen.getByTestId('token').dataset.bg).toBe(colors.canvas)
   })
 })

@@ -52,9 +52,10 @@ afterEach(() => {
 })
 
 describe('layout and routing', () => {
-  it('sends the root to the setup page', async () => {
+  it('shows the home page at the root, outside the app frame', async () => {
     renderApp('/')
-    expect(await screen.findByRole('heading', { name: 'Set up a session' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Let your chat make the moves.' })).toBeInTheDocument()
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
 
   it('frames every page with the brand, the account, and the navigation', async () => {

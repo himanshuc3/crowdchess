@@ -3,15 +3,23 @@
   "skills": {
     "design-taste-frontend": {
       "source": "Leonxlnx/taste-skill",
+      "commit": "952435f63acece7d2fcb4b4d3c1786c1c43603e0",
       "sourceType": "github",
       "skillPath": "skills/taste-skill/SKILL.md",
-      "computedHash": "bd5046fbf50f6622d48f39686e0e4ab81929bb60ed23d3f9a2eb7ac61e3a46da"
+      "computedHash": "b10eab0a9684cd09cf34c31ef04a3bf530a5f4404422f9c520d42372d670c7fc"
     },
     "fastify-best-practise": {
       "source": "TheCodePace/fastify-skills",
       "sourceType": "github",
       "skillPath": "skills/fastify-best-practise/SKILL.md",
       "computedHash": "c3483a02438afc4687355eaff4776301db07639a3decc37c548596091be372ba"
+    },
+    "imagegen-frontend-web": {
+      "source": "Leonxlnx/imagegen-skills",
+      "commit": "beb16b0d0f4dae9a6f5cb04ea41e97b93a54ab8e",
+      "sourceType": "github",
+      "skillPath": "skills/imagegen-frontend-web/SKILL.md",
+      "computedHash": "5494a06e7bd76130ffad8d1f36d26fe28cdd53f3ba27f2f9f4525e487dc1b1bd"
     }
   }
 }
