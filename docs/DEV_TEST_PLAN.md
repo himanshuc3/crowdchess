@@ -78,7 +78,7 @@ pnpm dev                                 # web http://localhost:3000, API http:/
 
 Or everything in containers: `docker compose up -d --build`, then open <http://localhost:3000> (the same keys apply; details in the README).
 
-Sign-in is the development button in the header ("Sign in (development)"): real streamer sign-in is not built yet.
+Sign-in is **Continue with Google** on the home page, which in a development build signs you in as a development user (no Google involved): real streamer sign-in is not built yet. Each development sign-in is a new user, so sessions from an earlier sign-in are not listed.
 
 ---
 
@@ -95,11 +95,11 @@ Sign-in is the development button in the header ("Sign in (development)"): real 
 
 ## 4. Level 1: real Lichess, no YouTube
 
-Create the session **without choosing a broadcast** (in the wizard use *Continue without a broadcast*). Rounds then have no audience and last ~1 second: the bot plays its own simple move so you can test the Lichess plumbing.
+Create the session **without choosing a broadcast** (in the wizard use *Continue without a stream*). Rounds then have no audience and last ~1 second: the bot plays its own simple move so you can test the Lichess plumbing.
 
-**Set the session up:** open <http://localhost:3000/setup> → sign in → pick a mode → fill *Your Lichess username* with your streamer account name → *Create and start*.
+**Set the session up:** open <http://localhost:3000>, *Continue with Google*, then *Start a new session* → *Continue without a stream* → pick a mode and fill *Your Lichess username* with your streamer account name → *Continue* → *Create and start*.
 
-**Challenge:** from your streamer Lichess account, open `https://lichess.org/?user=<bot name>#friend`, choose **Casual**, **Standard** variant, a time control (e.g. 10+0), and **play White** so the bot is Black. (Which colour the bot has is read from the game, so Black or White both work; the docs assume the audience plays Black.)
+**Challenge:** the match screen shows a *Challenge the bot* card with a link; from your streamer Lichess account, it opens `https://lichess.org/?user=<bot name>#friend`, choose **Casual**, **Standard** variant, a time control (e.g. 10+0), and **play White** so the bot is Black. (Which colour the bot has is read from the game, so Black or White both work; the docs assume the audience plays Black.)
 
 | # | Do | Expect |
 | --- | --- | --- |
@@ -118,11 +118,11 @@ Useful: the API log prints one line per important step (`pnpm dev` terminal). Th
 
 ## 5. Level 2: real chat
 
-Create a session choosing the **live or upcoming broadcast** you made in 2.2 (the wizard: *Connect YouTube* → Google consent → pick the broadcast). Use round length 20 s for readable tests (minimum 5).
+Create a session choosing the **live or upcoming broadcast** you made in 2.2 (the wizard: *Connect YouTube* → Google consent → pick the stream, or paste its link). Use a voting window of 20 s for readable tests (minimum 5).
 
 | # | Do | Expect |
 | --- | --- | --- |
-| T-10 | In the wizard, *Connect YouTube* | you are sent to Google, approve, and land back on the dashboard with your channel connected; your broadcast is listed (**AC-01**) |
+| T-10 | In the wizard, *Connect YouTube* | you are sent to Google, approve, and land back on the first step with your channel connected; your streams are listed, and the *Chat connection* panel ticks off as you choose one (**AC-01**) |
 | T-11 | Start, challenge, play 1.e4 | a round opens with a countdown |
 | T-12 | As the viewer, type `e5` | within ~5 s (YouTube's poll interval) the candidate appears with 1 supporter (**AC-03**) |
 | T-13 | Type in the chat as other accounts if you have them: `Nf6`, `!move Nf6`, `g8f6`; plus `nice stream!`, `e9`, `Qxh7` (illegal) | same-move submissions add support; chatter is ignored; malformed/illegal ones add nothing (**AC-04**) |

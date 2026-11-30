@@ -4,6 +4,8 @@ import { api, ApiError, type SessionAction } from '../api/client'
 
 export const queryKeys = {
   me: ['me'] as const,
+  sessions: ['sessions'] as const,
+  bot: ['lichess', 'bot'] as const,
   session: (id: string) => ['session', id] as const,
   youtubeStatus: ['youtube', 'status'] as const,
   broadcasts: ['youtube', 'broadcasts'] as const,
@@ -38,6 +40,18 @@ export function useDevLogin() {
   })
 }
 
+/** Signs out, and forgets everything that belonged to the signed-in streamer. */
+export function useLogout() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.logout(),
+    onSuccess: () => {
+      client.setQueryData(queryKeys.me, null)
+      client.removeQueries({ predicate: (q) => q.queryKey[0] !== 'me' })
+    },
+  })
+}
+
 /** A session with its game and current round. Live updates arrive through the WebSocket instead of polling. */
 export function useSession(sessionId: string | undefined) {
   return useQuery({
@@ -49,7 +63,16 @@ export function useSession(sessionId: string | undefined) {
 }
 
 export function useCreateSession() {
-  return useMutation({ mutationFn: (input: CreateSessionRequest) => api.createSession(input) })
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: CreateSessionRequest) => api.createSession(input),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.sessions }),
+  })
+}
+
+/** The signed-in streamer's sessions, newest first. */
+export function useSessions() {
+  return useQuery({ queryKey: queryKeys.sessions, queryFn: () => api.listSessions(), retry: false })
 }
 
 /** Start, pause, resume or stop a session. The id is given per call, so it can be used right after creating one. */
@@ -57,8 +80,13 @@ export function useSessionControl() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: ({ id, action }: { id: string; action: SessionAction }) => api.controlSession(id, action),
-    onSettled: (_data, _error, { id }) => client.invalidateQueries({ queryKey: queryKeys.session(id) }),
+    onSettled: (_data, _error, { id }) => Promise.all([client.invalidateQueries({ queryKey: queryKeys.session(id) }), client.invalidateQueries({ queryKey: queryKeys.sessions })]),
   })
+}
+
+/** The bot's Lichess username, so the streamer can challenge it. Only asked for while it is needed. */
+export function useBotAccount(enabled: boolean) {
+  return useQuery({ queryKey: queryKeys.bot, queryFn: () => api.botAccount(), enabled, retry: false, staleTime: 5 * 60_000 })
 }
 
 /** Whether a YouTube channel is connected. */

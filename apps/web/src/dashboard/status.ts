@@ -1,4 +1,4 @@
-import type { Tone } from '../components/Pill'
+import type { Tone } from '@/components/ToneBadge'
 
 /** How a session status reads to the streamer, and which tone it gets. */
 export const STATUS_INFO: Record<string, { text: string; tone: Tone; ended?: boolean }> = {

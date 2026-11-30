@@ -63,11 +63,13 @@ model Session {
   id                  String    @id @default(uuid())
   streamerUserId      String
   youtubeBroadcastId  String?
+  youtubeBroadcastTitle String? // The stream's title as the streamer saw it when choosing it; for display only
   mode                String    // DEMOCRACY | BATTLE_ROYALE | CHAOS
   status              String    @default("DRAFT") // SessionStatus enum
   pausedFrom          String?   // Status before PAUSED, so RESUME knows where to return; null otherwise
   settingsJson        Json?
   createdAt           DateTime  @default(now())
+  startedAt           DateTime? // When the streamer first started it (left DRAFT); null until then
   endedAt             DateTime?
 
   streamerUser User    @relation(fields: [streamerUserId], references: [id], onDelete: Cascade)

@@ -3,9 +3,13 @@ import type { CandidateSummary, GetSessionResponse, LeaderboardEntry, RoundStatu
 /** Everything the dashboard shows, built from what the page loaded and the events since. */
 export interface DashboardState {
   sessionId: string
+  /** The stream's title, if one was chosen. */
+  title: string | null
+  /** When the streamer first started the session. */
+  startedAt: string | null
   mode: string
   /** The settings that decide how a move is chosen, so the dashboard can say so. */
-  settings: { chaosWeighting: 'UNIFORM' | 'WEIGHTED'; tieBreak: 'RANDOM' | 'DETERMINISTIC' }
+  settings: { chaosWeighting: 'UNIFORM' | 'WEIGHTED'; tieBreak: 'RANDOM' | 'DETERMINISTIC'; roundDurationSeconds: number; streamerLichessUsername: string | null }
   status: string
   game: null | { fen: string; botColor: 'white' | 'black'; turn: 'white' | 'black' | null; moveList: string[]; isGameOver: boolean; isCheck: boolean }
   round: null | RoundView
@@ -41,8 +45,10 @@ export function initialState(data: GetSessionResponse): DashboardState {
   const { session, game, round } = data
   return {
     sessionId: session.id,
+    title: session.youtubeBroadcastTitle,
+    startedAt: session.startedAt,
     mode: session.mode,
-    settings: { chaosWeighting: session.settings.chaosWeighting, tieBreak: session.settings.tieBreak },
+    settings: { chaosWeighting: session.settings.chaosWeighting, tieBreak: session.settings.tieBreak, roundDurationSeconds: session.settings.roundDurationSeconds, streamerLichessUsername: session.settings.streamerLichessUsername ?? null },
     status: session.status,
     game: game
       ? {

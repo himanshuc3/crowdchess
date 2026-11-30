@@ -57,8 +57,8 @@ test('a full Democracy game: setup, challenge, a streamer move, an audience roun
   const nf6 = candidateRows(page).filter({ hasText: 'Nf6' })
   const e5 = candidateRows(page).filter({ hasText: 'e5' })
   await expect(nf6).toContainText('Leading')
-  await expect(supportCell(nf6)).toHaveText('3')
-  await expect(supportCell(e5)).toHaveText('1')
+  await expect(supportCell(nf6)).toContainText('3 · 75%')
+  await expect(supportCell(e5)).toContainText('1 · 25%')
   await expect(nf6.getByRole('progressbar')).toHaveAttribute('aria-label', 'Nf6: 75% of viewers')
   expect((await control.state()).lichess.botMoves).toEqual([]) // nothing is played while viewers are still choosing
 
@@ -122,7 +122,7 @@ test('rejects what it should: stale, chatter, malformed, illegal and duplicate s
   await expect(candidateRows(page).first()).toContainText('c5')
   await sleep(800) // give anything wrongly accepted time to appear
   await expect(candidateRows(page)).toHaveCount(1)
-  await expect(supportCell(candidateRows(page).first())).toHaveText('1') // still one backer
+  await expect(supportCell(candidateRows(page).first())).toContainText('1 ·') // still one backer
 
   // The one valid move is played, once.
   await expect.poll(async () => (await control.state()).lichess.botMoves).toEqual(['e2egame2:c7c5'])
@@ -176,13 +176,13 @@ test('pausing stops the audience round; stopping ends the game and releases ever
   await expect(status(page)).toContainText('Your move')
 
   // Stop: asks first (and says what it does), then ends the game on Lichess.
-  await page.getByRole('button', { name: /Stop/ }).click()
-  await expect(page.getByText('Stop the session?')).toBeVisible()
+  await page.getByRole('button', { name: /End session/ }).click()
+  await expect(page.getByText('End the session?')).toBeVisible()
   await expect(page.getByText(/ends the session and the game on Lichess/)).toBeVisible()
-  await page.getByRole('button', { name: 'Stop session' }).click()
+  await page.getByRole('button', { name: 'End session' }).last().click()
   await expect(status(page)).toContainText('Stopped')
   await expect(page.getByText('This session has ended.')).toBeVisible()
-  await expect(page.getByRole('button', { name: /Pause|Resume|Stop/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Pause|Resume|End session/ })).toHaveCount(0)
 
   // Everything external is released.
   await expect.poll(async () => (await control.state()).lichess.games[0]?.status).toMatch(/^(resign|aborted)$/)
@@ -297,7 +297,7 @@ test('Chaos (weighted): a proposed move is picked at random, the rule and the od
     roundSeconds: 6,
     onModeStep: async (p) => {
       // Chaos is quick by default, and asks how the random pick should work instead of how to break ties.
-      await expect(p.getByLabel('Round length (seconds)')).toHaveValue('12')
+      await expect(p.getByLabel('Voting window')).toHaveValue('12')
       await expect(p.getByText('If moves are tied')).toHaveCount(0)
       await p.getByRole('radio', { name: /Moves with more viewers behind them are likelier/ }).check()
     },
@@ -319,8 +319,8 @@ test('Chaos (weighted): a proposed move is picked at random, the rule and the od
   for (let i = 0; i < 5; i++) await control.say('alice', 'e5')
   await control.say('dan', 'Nf6')
   await expect(candidateRows(page)).toHaveCount(2)
-  await expect(supportCell(candidateRows(page).filter({ hasText: 'e5' }))).toHaveText('3') // alice counted once
-  await expect(page.getByRole('columnheader', { name: 'Chance' })).toBeVisible()
+  await expect(supportCell(candidateRows(page).filter({ hasText: 'e5' }))).toContainText('3 ·') // alice counted once
+  await expect(page.getByText('Chance of being picked')).toBeVisible()
   await expect(candidateRows(page).filter({ hasText: 'e5' }).getByRole('progressbar')).toHaveAttribute('aria-label', 'e5: 75% chance of being picked')
   await expect(candidateRows(page).filter({ hasText: 'Nf6' }).getByRole('progressbar')).toHaveAttribute('aria-label', 'Nf6: 25% chance of being picked')
   await expect(page.getByText('Leading')).toHaveCount(0) // nobody "leads" a random pick

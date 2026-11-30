@@ -74,32 +74,35 @@ export interface SetupOptions {
 }
 
 /**
- * The streamer's side of Appendix B steps 1-2, through the real UI: sign in, connect YouTube, choose
- * the live broadcast, configure Democracy, create and start. Returns the new session's id.
+ * The streamer's side of Appendix B steps 1-2, through the real UI: sign in from the home page, start a
+ * session, connect YouTube, choose the live stream, configure it, create and start. Returns the new session's id.
  */
 export async function setUpSession(page: Page, { mode = 'Democracy', onModeStep, username = 'e2e_streamer', roundSeconds = 6, graceSeconds = 1 }: SetupOptions = {}): Promise<string> {
   await approveGoogleConsent(page)
-  await page.goto('/setup')
 
-  await page.getByRole('button', { name: /sign in \(development\)/i }).click()
+  // Sign in from the home page (the development sign-in in this build), then start a session from the list.
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Continue with Google' }).click()
+  await expect(page).toHaveURL(/\/sessions$/)
   await expect(page.getByTestId('account')).toBeVisible()
+  await page.getByRole('link', { name: 'Start a new session' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Start a new session' })).toBeVisible()
 
-  // 1. connect YouTube
+  // 1. connect YouTube (through Google's consent, which the test answers) and see the channel
   await page.getByRole('button', { name: 'Connect YouTube' }).click()
-  await expect(page.getByTestId('channel')).toContainText('E2E Chess Channel')
-  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await expect(page.getByText('Channel: E2E Chess Channel')).toBeVisible()
 
-  // 2. choose the live broadcast (the finished one is not offered)
+  // 2. choose the live stream (the finished one is not offered)
   await expect(page.getByText('Last week’s stream')).toHaveCount(0)
   await page.getByRole('radio', { name: 'Select Chess vs chat' }).check()
-  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await page.getByRole('button', { name: 'Continue to configure' }).click()
 
   // 3. the mode and its settings
   await page.getByRole('radio', { name: new RegExp(`^${mode}`) }).check()
   await onModeStep?.(page)
   await page.getByLabel('Your Lichess username').fill(username)
-  await page.getByLabel('Round length (seconds)').fill(String(roundSeconds))
-  await page.getByLabel('Extra time if nobody answers (seconds)').fill(String(graceSeconds))
+  await page.getByLabel('Voting window').fill(String(roundSeconds))
+  await page.getByLabel('Extra time if nobody answers').fill(String(graceSeconds))
   await page.getByRole('button', { name: 'Continue', exact: true }).click()
 
   // 4. create and start
@@ -113,18 +116,18 @@ export async function setUpSession(page: Page, { mode = 'Democracy', onModeStep,
 export const status = (page: Page) => page.getByTestId('session-status')
 export const piece = (page: Page, square: string, code: string) => page.locator(`[data-square="${square}"] [data-piece="${code}"]`)
 export const emptySquare = (page: Page, square: string) => page.locator(`[data-square="${square}"]:not(:has([data-piece]))`)
-export const roundCard = (page: Page) => page.locator('.ant-card', { has: page.getByText('This round', { exact: true }) })
-export const candidateRows = (page: Page) => roundCard(page).locator('tbody tr:not(.ant-table-measure-row)')
+export const roundCard = (page: Page) => page.getByTestId('round-panel')
+export const candidateRows = (page: Page) => roundCard(page).getByRole('listitem')
 /** The live countdown: present only while a round is actually open and taking proposals. */
 export const roundOpen = (page: Page) => expect(page.getByTestId('round-countdown')).toBeVisible()
-/** The viewers-backing-it cell of a candidate row (the third column, after the number and the move). */
-export const supportCell = (row: Locator) => row.getByRole('cell').nth(2)
+/** The "viewers · share" text of a candidate row, e.g. `3 · 75%`. */
+export const supportCell = (row: Locator) => row.getByText(/\d+ · \d+%/)
 /** The Battle Royale leaderboard rows as [rank, viewer, points]. */
-export const leaderboardCard = (page: Page) => page.locator('.ant-card', { has: page.locator('.ant-card-head-title', { hasText: /^Leaderboard$/ }) })
-export const leaderboardRows = (page: Page) => leaderboardCard(page).locator('tbody tr:not(.ant-table-measure-row)')
+export const leaderboardCard = (page: Page) => page.getByTestId('leaderboard')
+export const leaderboardRows = (page: Page) => leaderboardCard(page).locator('tbody tr')
 export const standings = async (page: Page) =>
   (await leaderboardRows(page).evaluateAll((rows) => rows.map((r) => Array.from(r.querySelectorAll('td')).map((c) => c.textContent ?? '')))) as string[][]
-export const movesCard = (page: Page) => page.locator('.ant-card', { has: page.getByText('Moves', { exact: true }) })
+export const movesCard = (page: Page) => page.getByTestId('moves-panel')
 
 /** Waits until the dashboard's live feed is connected, so events sent next are not missed. */
 export const feedLive = (page: Page) => expect(page.getByTestId('connection-badge')).toHaveAttribute('data-state', 'open')

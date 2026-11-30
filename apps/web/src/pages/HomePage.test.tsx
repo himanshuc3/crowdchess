@@ -64,10 +64,11 @@ describe('home page', () => {
     expect(steps).toHaveTextContent('Set the rules, start playing')
   })
 
-  it('signs in and opens the setup flow from either button (development sign-in)', async () => {
+  it('signs in and lands on your sessions (development sign-in)', async () => {
+    routes['GET /api/sessions'] = json(200, { sessions: [] })
     renderHome()
     await userEvent.click(await screen.findByRole('button', { name: 'Continue with Google' }))
-    expect(await screen.findByRole('heading', { name: 'Set up a session' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Your sessions' })).toBeInTheDocument()
     expect(calls).toContain('POST /api/auth/dev-login')
   })
 
@@ -75,20 +76,17 @@ describe('home page', () => {
     routes['GET /api/auth/me'] = json(200, { user: USER })
     renderHome()
     await userEvent.click(await screen.findByRole('button', { name: 'Start a session' }))
-    expect(await screen.findByRole('heading', { name: 'Set up a session' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Start a new session' })).toBeInTheDocument()
     expect(calls).not.toContain('POST /api/auth/dev-login')
     expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument()
   })
 
-  it('takes someone who has run a session before back to its dashboard', async () => {
-    const sessionId = '550e8400-e29b-41d4-a716-446655440001'
-    window.localStorage.setItem('crowdchess.lastSessionId', sessionId)
+  it('offers your sessions in the header when signed in', async () => {
     routes['GET /api/auth/me'] = json(200, { user: USER })
-    routes[`GET /api/sessions/${sessionId}`] = json(404, { message: 'not found' })
+    routes['GET /api/sessions'] = json(200, { sessions: [] })
     renderHome()
-    await userEvent.click(await screen.findByRole('button', { name: 'Open dashboard' }))
-    expect(calls).toContain(`GET /api/sessions/${sessionId}`)
-    expect(screen.queryByRole('heading', { name: 'Set up a session' })).not.toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'Your sessions' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Your sessions' })).toBeInTheDocument()
   })
 
   it('says so when sign-in is not available, instead of doing nothing', async () => {

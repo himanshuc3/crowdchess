@@ -11,6 +11,7 @@ import { EventsModule } from './events/events.module.js'
 import { GameModule } from './game/game.module.js'
 import { RealtimeModule } from './gateway/realtime.module.js'
 import { HealthModule } from './health/health.module.js'
+import { LichessModule } from './lichess/lichess.module.js'
 import { OrchestratorModule } from './orchestrator/orchestrator.module.js'
 import type { OrchestratorOptions } from './orchestrator/orchestrator.service.js'
 import { PrismaModule } from './prisma/prisma.module.js'
@@ -65,6 +66,7 @@ export class AppModule {
         GameModule,
         OrchestratorModule,
         SessionsModule,
+        LichessModule,
         YoutubeModule,
         RealtimeModule,
         HealthModule,

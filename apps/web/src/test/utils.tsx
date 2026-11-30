@@ -11,7 +11,8 @@ export interface RecordedCall {
 }
 
 export type Handler = (call: RecordedCall) => Response | Promise<Response>
-export const json = (status: number, body: unknown): Handler => () => new Response(JSON.stringify(body), { status })
+/** A handler that ignores the request. Typed to be callable with no argument too, for handlers that pick between answers. */
+export const json = (status: number, body: unknown): ((call?: RecordedCall) => Response) => () => new Response(JSON.stringify(body), { status })
 
 /**
  * Stubs `fetch` with a table of `"METHOD /path"` handlers (query strings are ignored when matching

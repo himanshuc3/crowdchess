@@ -5,9 +5,10 @@ const valid = { ...defaultConfig, streamerLichessUsername: 'magnus_c' }
 
 describe('buildCreateRequest', () => {
   it('builds a request in the API’s shape from the form values', () => {
-    expect(buildCreateRequest({ ...valid, roundDurationSeconds: 30, gracePeriodSeconds: 3, tieBreak: 'DETERMINISTIC', maxCandidatesPerRound: 10 }, { id: 'live1' })).toEqual({
+    expect(buildCreateRequest({ ...valid, roundDurationSeconds: 30, gracePeriodSeconds: 3, tieBreak: 'DETERMINISTIC', maxCandidatesPerRound: 10 }, { id: 'live1', title: 'Chess vs chat' })).toEqual({
       mode: 'DEMOCRACY',
       youtubeBroadcastId: 'live1',
+      youtubeBroadcastTitle: 'Chess vs chat',
       settings: {
         roundDurationSeconds: 30,
         gracePeriodSeconds: 3,
@@ -33,7 +34,7 @@ describe('buildCreateRequest', () => {
   })
 
   it('builds a Battle Royale request with the same settings', () => {
-    const request = buildCreateRequest({ ...valid, mode: 'BATTLE_ROYALE' }, { id: 'live1' })
+    const request = buildCreateRequest({ ...valid, mode: 'BATTLE_ROYALE' }, { id: 'live1', title: 'Chess vs chat' })
     expect(request.mode).toBe('BATTLE_ROYALE')
     expect(request.settings).toMatchObject({ roundDurationSeconds: 20, streamerLichessUsername: 'magnus_c' })
   })

@@ -1,8 +1,8 @@
 import type { CandidateSummary } from '@crowdchess/contracts'
 import { chaosOdds } from '@crowdchess/modes'
-import { Empty, Progress, Table, Typography } from 'antd'
-import { Pill } from '../components/Pill'
-import { cssVar } from '../theme/tokens'
+import { ToneBadge } from '@/components/ToneBadge'
+import { Progress } from '@/components/ui/progress'
+import { cn } from '@/lib/utils'
 
 export interface CandidateListProps {
   candidates: CandidateSummary[]
@@ -16,59 +16,48 @@ export interface CandidateListProps {
 }
 
 /**
- * The moves viewers have proposed, numbered in the order they were first proposed, each with how
- * many viewers back it and its share of all backers. The move with the most support leads.
+ * The moves viewers have proposed, in the order they were first proposed, each with how many viewers
+ * back it and its share. The move with the most support leads; in Chaos the share is its chance of
+ * being picked instead.
  */
 export function CandidateList({ candidates, totalSubmissions, chosenUci, open, chaos = null }: CandidateListProps) {
   if (candidates.length === 0) {
-    return (
-      <Empty
-        image={Empty.PRESENTED_IMAGE_SIMPLE}
-        description={open ? 'No proposals yet. Viewers can suggest a move in the chat.' : 'No proposals to show.'}
-      />
-    )
+    return <p className="text-sm text-muted-foreground">{open ? 'No proposals yet. Viewers can suggest a move in the chat.' : 'No proposals to show.'}</p>
   }
   const top = Math.max(...candidates.map((c) => c.submissionCount))
   const leaders = candidates.filter((c) => c.submissionCount === top).length
   const odds = chaos ? chaosOdds(candidates, chaos.weighting) : []
 
   return (
-    <Table<CandidateSummary>
-      size="small"
-      rowKey="candidateId"
-      pagination={false}
-      dataSource={candidates}
-      rowClassName={(c) => (c.canonicalUci === chosenUci ? 'candidate-chosen' : '')}
-      columns={[
-        { title: '#', width: 44, render: (_, __, i) => <Typography.Text type="secondary">{i + 1}</Typography.Text> },
-        {
-          title: 'Move',
-          dataIndex: 'san',
-          render: (san: string, c) => (
-            <span>
-              <Typography.Text strong>{san}</Typography.Text>{' '}
-              {c.canonicalUci === chosenUci ? (
-                <Pill tone="success">Chosen</Pill>
-              ) : chosenUci || chaos ? null : c.submissionCount === top ? (
-                <Pill tone={leaders > 1 ? 'attention' : 'success'}>{leaders > 1 ? 'Tied' : 'Leading'}</Pill>
-              ) : null}
-            </span>
-          ),
-        },
-        { title: 'Viewers', dataIndex: 'submissionCount', width: 80, align: 'right' },
-        {
-          title: chaos ? 'Chance' : 'Support',
-          width: 150,
-          render: (_, c, i) => {
-            if (chaos) {
-              const chance = Math.round(odds[i] * 100)
-              return <Progress percent={chance} size="small" strokeColor={cssVar.action} aria-label={`${c.san}: ${chance}% chance of being picked`} />
-            }
-            const share = totalSubmissions > 0 ? Math.round((c.submissionCount / totalSubmissions) * 100) : 0
-            return <Progress percent={share} size="small" strokeColor={cssVar.action} aria-label={`${c.san}: ${share}% of viewers`} />
-          },
-        },
-      ]}
-    />
+    <div>
+      <p className="mb-3 text-xs font-semibold uppercase tracking-[0.1em] text-muted-foreground">{chaos ? 'Chance of being picked' : 'Support'}</p>
+      <ul className="m-0 grid list-none gap-4 p-0">
+        {candidates.map((c, i) => {
+          const chosen = c.canonicalUci === chosenUci
+          const share = chaos ? Math.round(odds[i] * 100) : totalSubmissions > 0 ? Math.round((c.submissionCount / totalSubmissions) * 100) : 0
+          const leading = !chaos && !chosenUci && c.submissionCount === top
+          return (
+            <li key={c.candidateId} data-chosen={chosen || undefined}>
+              <div className="mb-1.5 flex items-baseline justify-between gap-3">
+                <span className="flex items-center gap-2">
+                  <span className="font-semibold">{c.san}</span>
+                  {chosen ? <ToneBadge tone="success">Chosen</ToneBadge> : leading && <ToneBadge tone={leaders > 1 ? 'attention' : 'info'}>{leaders > 1 ? 'Tied' : 'Leading'}</ToneBadge>}
+                </span>
+                <span className="text-sm text-muted-foreground tabular-nums">
+                  <span className="sr-only">Viewers: </span>
+                  {c.submissionCount} · {share}%
+                </span>
+              </div>
+              <Progress
+                value={share}
+                aria-label={chaos ? `${c.san}: ${share}% chance of being picked` : `${c.san}: ${share}% of viewers`}
+                trackClassName="h-2 rounded-full border-0 bg-track"
+                indicatorClassName={cn('rounded-full border-0', chosen || leading ? 'bg-chart-1' : 'bg-chart-2')}
+              />
+            </li>
+          )
+        })}
+      </ul>
+    </div>
   )
 }

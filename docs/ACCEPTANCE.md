@@ -5,7 +5,7 @@ PostgreSQL and Redis; only Lichess and YouTube/Google are mocks). The browser te
 
 | ID | Criterion | Verified by |
 | --- | --- | --- |
-| AC-01 | Streamer can authorize YouTube and select a live broadcast with chat | Playwright `democracy.spec.ts` › *a full Democracy game* (setup wizard: sign in, consent, broadcast pick); API `youtube.test.ts` |
+| AC-01 | Streamer can authorize YouTube and select a live broadcast with chat | Playwright `democracy.spec.ts` › *a full Democracy game* (setup wizard: sign in from the home page, consent, stream pick); `setup.spec.ts`; API `youtube.test.ts` |
 | AC-02 | Session can create/accept a Lichess challenge against the bot | Playwright › *a full Democracy game* (`accepted: [e2egame1]`); API `game-loop.test.ts` |
 | AC-03 | Viewer can submit a legal SAN or UCI move in chat and see acceptance | Playwright › *a full Democracy game* (SAN, `!move` prefix and UCI forms accepted and shown); `parser.test.ts`, `pipeline.test.ts` |
 | AC-04 | Illegal, malformed, stale and duplicate submissions are safely rejected/deduplicated | Playwright › *rejects what it should*; `parser.test.ts`, `pipeline.test.ts`, `redis-dedup-cache.test.ts` |

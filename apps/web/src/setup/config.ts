@@ -44,10 +44,10 @@ export const LICHESS_USERNAME = /^[A-Za-z0-9][A-Za-z0-9_-]{1,19}$/
  * The request that creates the session. Checked against the same schema the server uses, so a value
  * the form lets through but the server would refuse is caught here, with a message, before sending.
  */
-export function buildCreateRequest(values: ModeConfigValues, broadcast: Pick<Broadcast, 'id'> | null): CreateSessionRequest {
+export function buildCreateRequest(values: ModeConfigValues, broadcast: Pick<Broadcast, 'id' | 'title'> | null): CreateSessionRequest {
   return CreateSessionRequestSchema.parse({
     mode: values.mode,
-    ...(broadcast ? { youtubeBroadcastId: broadcast.id } : {}),
+    ...(broadcast ? { youtubeBroadcastId: broadcast.id, ...(broadcast.title.trim() ? { youtubeBroadcastTitle: broadcast.title.trim().slice(0, 150) } : {}) } : {}),
     settings: {
       roundDurationSeconds: values.roundDurationSeconds,
       gracePeriodSeconds: values.gracePeriodSeconds,

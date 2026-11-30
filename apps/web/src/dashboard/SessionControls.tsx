@@ -1,7 +1,19 @@
-import { PauseCircleOutlined, PlayCircleOutlined, StopOutlined } from '@ant-design/icons'
-import { Alert, Button, Popconfirm, Space, Typography } from 'antd'
-import { Pill } from '../components/Pill'
-import type { SessionAction } from '../api/client'
+import { PauseIcon, PlayIcon, SquareIcon } from 'lucide-react'
+import type { SessionAction } from '@/api/client'
+import { ToneBadge } from '@/components/ToneBadge'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
 import { statusInfo } from './status'
 
 export interface SessionControlsProps {
@@ -20,67 +32,84 @@ export function availableActions(status: string): SessionAction[] {
   return ['pause', 'stop']
 }
 
-/** The session's state and what the streamer can do about it. */
-export function SessionControls({ status, pending = null, error, onAction }: SessionControlsProps) {
+/** The session's state in words, with a marker that pulses while it is running. */
+export function SessionStatus({ status }: { status: string }) {
   const info = statusInfo(status)
+  return (
+    <ToneBadge tone={info.tone} dot={info.ended ? true : 'live'} className="px-3.5 py-1 text-sm" data-testid="session-status">
+      {info.text}
+    </ToneBadge>
+  )
+}
+
+/** What the streamer can do about the session. Pausing and ending ask first; resuming and starting do not. */
+export function SessionControls({ status, pending = null, error, onAction }: SessionControlsProps) {
   const actions = availableActions(status)
   const busy = pending !== null
 
   return (
-    <Space direction="vertical" size={12} style={{ width: '100%' }}>
-      <div>
-        <Pill tone={info.tone} dot={info.ended ? true : 'live'} size="lg" data-testid="session-status">
-          {info.text}
-        </Pill>
-      </div>
-
+    <div className="grid justify-items-end gap-3">
       {actions.length === 0 ? (
-        <Typography.Text type="secondary">This session has ended.</Typography.Text>
+        <p className="text-sm text-muted-foreground">This session has ended.</p>
       ) : (
-        <Space wrap>
+        <div className="flex flex-wrap justify-end gap-3">
           {actions.includes('start') && (
-            <Button type="primary" icon={<PlayCircleOutlined />} loading={pending === 'start'} disabled={busy} onClick={() => onAction('start')}>
-              Start
+            <Button variant="default" disabled={busy} onClick={() => onAction('start')}>
+              <PlayIcon aria-hidden="true" />
+              {pending === 'start' ? 'Starting…' : 'Start'}
             </Button>
           )}
           {actions.includes('pause') && (
-            <Popconfirm
-              title="Pause the session?"
-              description="Viewers' moves stop being collected. The game stays open on Lichess."
-              okText="Pause"
-              cancelText="Keep going"
-              disabled={busy}
-              onConfirm={() => onAction('pause')}
-            >
-              <Button icon={<PauseCircleOutlined />} loading={pending === 'pause'} disabled={busy}>
-                Pause
-              </Button>
-            </Popconfirm>
+            <AlertDialog>
+              <AlertDialogTrigger render={<Button variant="neutral" disabled={busy} />}>
+                <PauseIcon aria-hidden="true" />
+                {pending === 'pause' ? 'Pausing…' : 'Pause voting'}
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Pause the session?</AlertDialogTitle>
+                  <AlertDialogDescription>Viewers&rsquo; moves stop being collected. The game stays open on Lichess.</AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Keep going</AlertDialogCancel>
+                  <AlertDialogAction onClick={() => onAction('pause')}>Pause</AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
           )}
           {actions.includes('resume') && (
-            <Button type="primary" icon={<PlayCircleOutlined />} loading={pending === 'resume'} disabled={busy} onClick={() => onAction('resume')}>
-              Resume
+            <Button variant="default" disabled={busy} onClick={() => onAction('resume')}>
+              <PlayIcon aria-hidden="true" />
+              {pending === 'resume' ? 'Resuming…' : 'Resume voting'}
             </Button>
           )}
           {actions.includes('stop') && (
-            <Popconfirm
-              title="Stop the session?"
-              description="This ends the session and the game on Lichess. It cannot be undone."
-              okText="Stop session"
-              okButtonProps={{ danger: true }}
-              cancelText="Keep going"
-              disabled={busy}
-              onConfirm={() => onAction('stop')}
-            >
-              <Button danger icon={<StopOutlined />} loading={pending === 'stop'} disabled={busy}>
-                Stop
-              </Button>
-            </Popconfirm>
+            <AlertDialog>
+              <AlertDialogTrigger render={<Button variant="neutral" className="text-danger" disabled={busy} />}>
+                <SquareIcon aria-hidden="true" />
+                {pending === 'stop' ? 'Ending…' : 'End session'}
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>End the session?</AlertDialogTitle>
+                  <AlertDialogDescription>This ends the session and the game on Lichess. It cannot be undone.</AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Keep going</AlertDialogCancel>
+                  <AlertDialogAction onClick={() => onAction('stop')}>End session</AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
           )}
-        </Space>
+        </div>
       )}
 
-      {error && <Alert type="error" showIcon message="That did not work" description={error} />}
-    </Space>
+      {error && (
+        <Alert variant="destructive" className="text-left">
+          <AlertTitle>That did not work</AlertTitle>
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      )}
+    </div>
   )
 }

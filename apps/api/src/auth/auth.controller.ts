@@ -44,6 +44,20 @@ export class AuthController {
     return { token, user: { id: user.id, displayName: user.displayName } }
   }
 
+  /**
+   * Ends the browser session by clearing its cookie. Open to anyone, signed in or not: signing out
+   * must work even when the token has already expired. A bearer token is not revoked (tokens are
+   * stateless and expire on their own); this is about the browser.
+   */
+  @Post('logout')
+  @RateLimit('auth')
+  @HttpCode(200)
+  logout(@Res({ passthrough: true }) res: Response) {
+    res.clearCookie(SESSION_COOKIE, { httpOnly: true, sameSite: 'lax', path: '/' })
+    this.audit.record('auth.logout', {})
+    return { ok: true as const }
+  }
+
   @Get('me')
   @UseGuards(AuthGuard)
   async me(@CurrentUserId() userId: string) {

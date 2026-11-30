@@ -45,6 +45,7 @@ export interface CreateSessionInput {
   mode: GameMode
   settings?: Partial<SessionSettings>
   youtubeBroadcastId?: string
+  youtubeBroadcastTitle?: string
 }
 
 /**
@@ -74,6 +75,7 @@ export class SessionStateService {
         status: 'DRAFT',
         settingsJson: input.settings ?? {},
         youtubeBroadcastId: input.youtubeBroadcastId ?? null,
+        youtubeBroadcastTitle: input.youtubeBroadcastTitle ?? null,
       },
     })
   }
@@ -112,6 +114,8 @@ export class SessionStateService {
         },
       })
       if (updated.count !== 1) throw new ConcurrentTransitionError(sessionId, from.status)
+      // The first START is when the session began (a later RESUME is not a start).
+      if (event.type === 'START') await tx.session.updateMany({ where: { id: sessionId, startedAt: null }, data: { startedAt: new Date() } })
 
       const row = await tx.sessionTransition.create({
         data: {

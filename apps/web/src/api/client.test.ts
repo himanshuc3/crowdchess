@@ -5,10 +5,12 @@ const SESSION = {
   id: '550e8400-e29b-41d4-a716-446655440000',
   streamerUserId: '550e8400-e29b-41d4-a716-446655440099',
   youtubeBroadcastId: null,
+  youtubeBroadcastTitle: null,
   mode: 'DEMOCRACY',
   status: 'DRAFT',
   settings: { roundDurationSeconds: 20, gracePeriodSeconds: 5, tieBreak: 'RANDOM', noProposalBehavior: 'SKIP', maxCandidatesPerRound: 50 },
   createdAt: '2026-11-07T10:00:00.000Z',
+  startedAt: null,
   endedAt: null,
 }
 

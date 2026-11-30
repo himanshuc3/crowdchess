@@ -10,10 +10,12 @@ const SESSION = {
   id: SESSION_ID,
   streamerUserId: USER_ID,
   youtubeBroadcastId: null,
+  youtubeBroadcastTitle: null,
   mode: 'DEMOCRACY',
   status: 'STREAMER_TURN',
   settings: { roundDurationSeconds: 20, gracePeriodSeconds: 5, tieBreak: 'RANDOM', noProposalBehavior: 'SKIP', maxCandidatesPerRound: 50 },
   createdAt: '2026-11-07T10:00:00.000Z',
+  startedAt: null,
   endedAt: null,
 }
 const GAME = { id: '550e8400-e29b-41d4-a716-446655440010', platformGameId: 'abc12345', botColor: 'black', currentFen: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1', status: 'ACTIVE' }
@@ -58,69 +60,25 @@ describe('layout and routing', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
   })
 
-  it('frames every page with the brand, the account, and the navigation', async () => {
-    renderApp('/setup')
-    expect(screen.getByRole('link', { name: 'CrowdChess home' })).toBeInTheDocument()
+  it('frames the signed-in pages with the brand, the account and a way to sign out', async () => {
+    renderApp('/sessions')
+    expect(await screen.findByRole('link', { name: 'CrowdChess home' })).toHaveAttribute('href', '/')
     expect(await screen.findByTestId('account')).toHaveTextContent('Ada')
-    const nav = screen.getByRole('menu')
-    expect(within(nav).getByText('Set up a session')).toBeInTheDocument()
-    expect(within(nav).getByText('Live dashboard')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument()
   })
 
   it('shows a not-found page for an unknown address', async () => {
     renderApp('/nowhere')
     expect(await screen.findByText('Page not found')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /go to setup/i })).toHaveAttribute('href', '/setup')
+    expect(screen.getByRole('link', { name: /go to your sessions/i })).toHaveAttribute('href', '/sessions')
   })
 
-  it('offers a development sign-in when nobody is signed in', async () => {
+  it('asks a visitor who is not signed in to sign in, instead of showing the setup flow', async () => {
     routes['GET /api/auth/me'] = json(401, { message: 'Authentication required' })
-    routes['POST /api/auth/dev-login'] = json(200, { token: 't', user: { id: USER_ID, displayName: 'Streamer' } })
     renderApp('/setup')
-    await userEvent.click(await screen.findByRole('button', { name: /sign in \(development\)/i }))
-    expect(await screen.findByTestId('account')).toHaveTextContent('Streamer')
-  })
-
-  it('after signing in, things that failed while signed out are asked again (the YouTube status on the setup page)', async () => {
-    let signedIn = false
-    routes['GET /api/auth/me'] = () => (signedIn ? json(200, { user: { id: USER_ID, displayName: 'Streamer' } })() : json(401, { message: 'Authentication required' })())
-    routes['GET /api/youtube/status'] = () => (signedIn ? json(200, { connected: true, channelId: 'UCabc', channelTitle: 'Ada plays chess' })() : json(401, { message: 'Authentication required' })())
-    routes['POST /api/auth/dev-login'] = () => {
-      signedIn = true
-      return json(200, { token: 't', user: { id: USER_ID, displayName: 'Streamer' } })()
-    }
-    renderApp('/setup')
-    expect(await screen.findByText('Could not check your YouTube connection')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: /sign in \(development\)/i }))
-    expect(await screen.findByTestId('channel')).toHaveTextContent('Ada plays chess')
-    expect(screen.queryByText('Could not check your YouTube connection')).toBeNull()
-  })
-
-  it('opens a dashboard from a session id, and rejects text that is not one', async () => {
-    renderApp('/setup')
-    const input = screen.getByLabelText('Session id')
-    await userEvent.type(input, 'not-an-id')
-    await userEvent.click(screen.getByRole('button', { name: 'Open dashboard' }))
-    expect(await screen.findByText('That is not a session id')).toBeInTheDocument()
-
-    await userEvent.clear(input)
-    await userEvent.type(input, SESSION_ID)
-    await userEvent.click(screen.getByRole('button', { name: 'Open dashboard' }))
-    expect(await screen.findByRole('heading', { name: 'Live dashboard' })).toBeInTheDocument()
-  })
-
-  it('remembers the last dashboard so the side menu can return to it', async () => {
-    const { unmount } = renderApp(`/dashboard/${SESSION_ID}`)
-    await screen.findByRole('heading', { name: 'Live dashboard' })
-    await waitFor(() => expect(window.localStorage.getItem('crowdchess.lastSessionId')).toBe(SESSION_ID))
-    unmount()
-    renderApp('/setup')
-    expect(screen.getByText('Live dashboard').closest('li')).not.toHaveClass('ant-menu-item-disabled')
-  })
-
-  it('keeps the dashboard link disabled until a session has been opened', async () => {
-    renderApp('/setup')
-    expect(screen.getByText('Live dashboard').closest('li')).toHaveClass('ant-menu-item-disabled')
+    expect(await screen.findByRole('heading', { name: 'Sign in to start a session' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Go to the home page' })).toHaveAttribute('href', '/')
+    expect(screen.queryByRole('heading', { name: 'Start a new session' })).not.toBeInTheDocument()
   })
 })
 
@@ -181,7 +139,7 @@ describe('dashboard page', () => {
   })
 
   it('explains an empty game and round instead of leaving blanks', async () => {
-    routes[`GET /api/sessions/${SESSION_ID}`] = json(200, { session: { ...SESSION, status: 'WAITING_FOR_LICHESS_CHALLENGE' }, game: null, round: null })
+    routes[`GET /api/sessions/${SESSION_ID}`] = json(200, { session: { ...SESSION, status: 'DRAFT' }, game: null, round: null })
     renderApp(`/dashboard/${SESSION_ID}`)
     expect(await screen.findByText(/appears when the game starts/)).toBeInTheDocument()
     expect(screen.getByText('No round yet')).toBeInTheDocument()

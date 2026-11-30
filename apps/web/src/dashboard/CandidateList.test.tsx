@@ -10,18 +10,16 @@ const c = (san: string, uci: string, n: number, i: number) => ({
 })
 const CANDIDATES = [c('e5', 'e7e5', 2, 1), c('Nf6', 'g8f6', 3, 2), c('c5', 'c7c5', 1, 3)]
 
-const rows = () => screen.getAllByRole('row').slice(1) // without the header
+const rows = () => screen.getAllByRole('listitem')
 
 describe('CandidateList', () => {
-  it('lists each proposed move, numbered in the order first proposed', () => {
+  it('lists each proposed move, in the order first proposed', () => {
     render(<CandidateList candidates={CANDIDATES} totalSubmissions={6} open />)
     const r = rows()
     expect(r).toHaveLength(3)
-    expect(within(r[0]).getByText('1')).toBeInTheDocument()
     expect(within(r[0]).getByText('e5')).toBeInTheDocument()
-    expect(within(r[1]).getByText('2')).toBeInTheDocument()
     expect(within(r[1]).getByText('Nf6')).toBeInTheDocument()
-    expect(within(r[2]).getByText('3')).toBeInTheDocument()
+    expect(within(r[2]).getByText('c5')).toBeInTheDocument()
   })
 
   it('shows how many viewers back each move and each move’s share', () => {
@@ -29,7 +27,7 @@ describe('CandidateList', () => {
     expect(screen.getByRole('progressbar', { name: 'e5: 33% of viewers' })).toBeInTheDocument()
     expect(screen.getByRole('progressbar', { name: 'Nf6: 50% of viewers' })).toBeInTheDocument()
     expect(screen.getByRole('progressbar', { name: 'c5: 17% of viewers' })).toBeInTheDocument()
-    expect(within(rows()[1]).getAllByText('3').length).toBeGreaterThan(0)
+    expect(within(rows()[1]).getByText(/3 · 50%/)).toBeInTheDocument()
   })
 
   it('marks the move with the most support as leading', () => {
@@ -63,7 +61,7 @@ describe('CandidateList', () => {
     expect(screen.getByText('No proposals to show.')).toBeInTheDocument()
   })
 
-  it('reorders nothing: the numbers stay with the moves as support shifts', () => {
+  it('reorders nothing: each move keeps its place as support shifts', () => {
     const { rerender } = render(<CandidateList candidates={CANDIDATES} totalSubmissions={6} open />)
     rerender(<CandidateList candidates={[c('e5', 'e7e5', 5, 1), c('Nf6', 'g8f6', 3, 2), c('c5', 'c7c5', 1, 3)]} totalSubmissions={9} open />)
     expect(within(rows()[0]).getByText('e5')).toBeInTheDocument()
@@ -74,8 +72,8 @@ describe('CandidateList', () => {
 describe('CandidateList in Chaos', () => {
   it('shows each move’s chance of being picked, not its support, and names no leader', () => {
     render(<CandidateList candidates={CANDIDATES} totalSubmissions={6} open chaos={{ weighting: 'UNIFORM' }} />)
-    expect(screen.getByRole('columnheader', { name: 'Chance' })).toBeInTheDocument()
-    expect(screen.queryByRole('columnheader', { name: 'Support' })).toBeNull()
+    expect(screen.getByText('Chance of being picked')).toBeInTheDocument()
+    expect(screen.queryByText('Support')).toBeNull()
     expect(screen.getAllByRole('progressbar', { name: /33% chance of being picked/ })).toHaveLength(3) // equal, whoever proposed them
     expect(screen.queryByText('Leading')).toBeNull()
     expect(screen.queryByText('Tied')).toBeNull()

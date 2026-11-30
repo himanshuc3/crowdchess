@@ -14,14 +14,11 @@ function files(dir: string): string[] {
 /** Colour literals: hex values and rgb()/hsl() functions. */
 const COLOUR = /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/g
 
-/**
- * Where colour values may be written: the theme of the new screens, the theme of the screens still on
- * Ant Design (until they move), and Google's logo, which has to keep its own colours.
- */
-const ALLOWED = [join('styles', 'neo.css'), join('theme', 'tokens.ts'), join('home', 'GoogleIcon.tsx')]
+/** Where colour values may be written: the theme, and Google's logo, which has to keep its own colours. */
+const ALLOWED = [join('styles', 'neo.css'), join('home', 'GoogleIcon.tsx')]
 
 describe('single source of truth for colour', () => {
-  it('has no colour literal outside the theme files', () => {
+  it('has no colour literal outside the theme file', () => {
     const offenders: string[] = []
     for (const file of files(SRC)) {
       const rel = relative(SRC, file)
@@ -33,10 +30,10 @@ describe('single source of truth for colour', () => {
       const code = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
       for (const match of code.match(COLOUR) ?? []) offenders.push(`${rel}: ${match}`)
     }
-    expect(offenders, 'move these into src/styles/neo.css (or src/theme/tokens.ts for Ant Design screens) and reference the token').toEqual([])
+    expect(offenders, 'move these into src/styles/neo.css and reference the token').toEqual([])
   })
 
-  it('has no dark mode: nothing follows prefers-color-scheme or switches Ant Design to its dark algorithm', () => {
+  it('has no dark mode: nothing follows prefers-color-scheme or switches to a dark algorithm', () => {
     const offenders: string[] = []
     for (const file of files(SRC)) {
       const rel = relative(SRC, file)

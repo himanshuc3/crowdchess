@@ -131,9 +131,9 @@ async function play() {
 
 const sessionBody = () => ({
   session: {
-    id: SESSION_ID, streamerUserId: USER.id, youtubeBroadcastId: null, mode: 'DEMOCRACY', status: model.status,
+    id: SESSION_ID, streamerUserId: USER.id, youtubeBroadcastId: null, youtubeBroadcastTitle: 'Chess with chat \u2014 Sunday night', mode: 'DEMOCRACY', status: model.status,
     settings: { roundDurationSeconds: ROUND_SECONDS, gracePeriodSeconds: 5, tieBreak: 'RANDOM', noProposalBehavior: 'SKIP', maxCandidatesPerRound: 50 },
-    createdAt: '2026-11-07T10:00:00.000Z', endedAt: null,
+    createdAt: '2026-11-07T10:00:00.000Z', startedAt: new Date(Date.now() - 42 * 60_000).toISOString(), endedAt: null,
   },
   game: model.status === 'WAITING_FOR_LICHESS_CHALLENGE' ? null : { id: uuid(1), platformGameId: 'demo1234', botColor: 'black', currentFen: model.fen, status: 'ACTIVE', moveList: replayMoves(null, model.moves).san },
   round: model.round && { id: model.round.id, ply: model.round.ply, mode: 'DEMOCRACY', status: model.round.status, opensAt: model.round.opensAt, closesAt: model.round.closesAt, selectedMove: model.round.selectedMove, extended: model.round.extended, candidates: model.round.candidates, totalSubmissions: model.round.candidates.reduce((n, c) => n + c.submissionCount, 0) },

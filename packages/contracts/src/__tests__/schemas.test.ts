@@ -122,10 +122,12 @@ describe('Session', () => {
     id: '550e8400-e29b-41d4-a716-446655440000',
     streamerUserId: '550e8400-e29b-41d4-a716-446655440001',
     youtubeBroadcastId: null,
+    youtubeBroadcastTitle: null,
     mode: 'DEMOCRACY',
     status: 'DRAFT',
     settings: {},
     createdAt: '2026-11-04T12:00:00.000Z',
+    startedAt: null,
     endedAt: null,
   }
 

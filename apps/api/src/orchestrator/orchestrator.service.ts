@@ -27,6 +27,8 @@ export class OrchestratorService implements OnApplicationBootstrap, OnModuleDest
   private readonly logger = new Logger('GameLoop')
   private readonly loop: GameLoop
   private off?: () => void
+  private readonly adapter: GameAdapter | null
+  private botName?: string
 
   constructor(
     prisma: PrismaService,
@@ -49,6 +51,7 @@ export class OrchestratorService implements OnApplicationBootstrap, OnModuleDest
             },
           )
         : null)
+    this.adapter = adapter
     this.loop = new GameLoop({
       prisma,
       adapter,
@@ -80,6 +83,22 @@ export class OrchestratorService implements OnApplicationBootstrap, OnModuleDest
   async onModuleDestroy(): Promise<void> {
     this.off?.()
     await this.loop.stop()
+  }
+
+  /**
+   * The Lichess username the bot plays as, so the streamer knows whom to challenge. Remembered after the
+   * first lookup. Null when no bot is configured or Lichess cannot be reached right now (asked again next time).
+   */
+  async botUsername(): Promise<string | null> {
+    if (!this.adapter) return null
+    if (this.botName) return this.botName
+    try {
+      this.botName = (await this.adapter.getAccount()).username
+      return this.botName
+    } catch (err) {
+      this.logger.warn(`Could not look up the bot account: ${(err as Error).message}`)
+      return null
+    }
   }
 
   resume(sessionId: string): Promise<void> {

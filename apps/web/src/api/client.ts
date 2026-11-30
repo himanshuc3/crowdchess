@@ -2,7 +2,9 @@ import {
   ConnectYouTubeResponseSchema,
   CreateSessionResponseSchema,
   GetSessionResponseSchema,
+  BotAccountResponseSchema,
   ListBroadcastsResponseSchema,
+  ListSessionsResponseSchema,
   YouTubeCallbackResponseSchema,
   YouTubeStatusResponseSchema,
   type CreateSessionRequest,
@@ -83,6 +85,11 @@ export function createApiClient({ baseUrl = '', fetch: fetchImpl }: ApiClientOpt
     /** Development sign-in; the server refuses it in production. */
     devLogin: (displayName: string) =>
       request('/api/auth/dev-login', MeResponseSchema.extend({ token: z.string() }), json({ displayName })).then((r) => r.user),
+    /** Ends the browser session. */
+    logout: () => request('/api/auth/logout', z.object({ ok: z.literal(true) }), { method: 'POST' }).then(() => undefined),
+    /** The Lichess account to challenge; null when the server has no bot. */
+    botAccount: () => request('/api/lichess/bot', BotAccountResponseSchema).then((r) => r.username),
+    listSessions: () => request('/api/sessions', ListSessionsResponseSchema).then((r) => r.sessions),
     getSession: (id: string): Promise<GetSessionResponse> => request(`/api/sessions/${id}`, GetSessionResponseSchema),
     createSession: (input: CreateSessionRequest): Promise<CreateSessionResponse> =>
       request('/api/sessions', CreateSessionResponseSchema, json(input)),

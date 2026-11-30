@@ -70,10 +70,14 @@ export const SessionSchema = z.object({
   id: uuid,
   streamerUserId: uuid,
   youtubeBroadcastId: z.string().nullable(),
+  /** The stream's title when it was chosen; display only. */
+  youtubeBroadcastTitle: z.string().nullable(),
   mode: GameModeSchema,
   status: SessionStatusSchema,
   settings: SessionSettingsSchema,
   createdAt: isoTimestamp,
+  /** When the streamer first started it; null while it is still a draft. */
+  startedAt: isoTimestamp.nullable(),
   endedAt: isoTimestamp.nullable(),
 })
 export type Session = z.infer<typeof SessionSchema>

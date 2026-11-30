@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import request from 'supertest'
 import { Redis } from 'ioredis'
+import { ListSessionsResponseSchema } from '@crowdchess/contracts'
 import { AuditService } from '../security/audit.service.js'
 import { RedisRateLimiter } from '../security/redis-rate-limiter.js'
 import { sanitizeDisplayName } from '../security/sanitize.js'
@@ -115,6 +116,27 @@ describe('authentication and ownership', () => {
   })
 })
 
+describe('listing sessions', () => {
+  it('returns only the signed-in streamer’s sessions, newest first, in the shape the contract says', async () => {
+    const app = await start()
+    const me = await login(app, 'Me')
+    const other = await login(app, 'Someone else')
+    const create = async (token: string, mode: string) =>
+      (await request(app.url).post('/api/sessions').set('Authorization', `Bearer ${token}`).send({ mode }).expect(201)).body.session.id as string
+    const first = await create(me.token, 'DEMOCRACY')
+    const second = await create(me.token, 'CHAOS')
+    await create(other.token, 'BATTLE_ROYALE')
+
+    const res = await request(app.url).get('/api/sessions').set('Authorization', `Bearer ${me.token}`).expect(200)
+    const parsed = ListSessionsResponseSchema.parse(res.body) // the web app parses with the same schema
+    expect(parsed.sessions.map((s) => s.id)).toEqual([second, first])
+    expect(parsed.sessions.every((s) => s.streamerUserId === me.userId)).toBe(true)
+
+    const empty = await login(app, 'Nobody yet')
+    expect((await request(app.url).get('/api/sessions').set('Authorization', `Bearer ${empty.token}`).expect(200)).body).toEqual({ sessions: [] })
+  })
+})
+
 describe('request rate limiting', () => {
   it('refuses requests over the limit with 429 and Retry-After, per caller', async () => {
     const app = await start({ rateLimits: { auth: { limit: 3, windowMs: 60_000 } } })
@@ -165,6 +187,28 @@ describe('CSRF protection', () => {
     const { cookie } = await login(app)
     expect(cookie[0]).toMatch(/HttpOnly/i)
     expect(cookie[0]).toMatch(/SameSite=Lax/i)
+  })
+})
+
+describe('signing out', () => {
+  it('clears the session cookie, and works with or without a valid session', async () => {
+    const app = await start()
+    const { cookie } = await login(app)
+    const signedIn = await request(app.url).post('/api/auth/logout').set('Cookie', cookie).set('Origin', 'http://localhost:3000').expect(200)
+    expect(signedIn.body).toEqual({ ok: true })
+    const cleared = (signedIn.headers['set-cookie'] as unknown as string[]).join(';')
+    expect(cleared).toMatch(/cc_session=;/)
+    expect(cleared).toMatch(/Expires=Thu, 01 Jan 1970/)
+
+    // Nobody signed in (or the token expired): still fine, nothing to leak.
+    await request(app.url).post('/api/auth/logout').expect(200)
+  })
+
+  it('is audited without carrying any credential', async () => {
+    const app = await start()
+    const record = vi.spyOn(app.app.get(AuditService), 'record')
+    await request(app.url).post('/api/auth/logout').expect(200)
+    expect(record).toHaveBeenCalledWith('auth.logout', {})
   })
 })
 

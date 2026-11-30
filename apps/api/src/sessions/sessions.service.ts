@@ -13,6 +13,7 @@ import { ResumeBlockedError } from '../orchestrator/game-loop.js'
 import { OrchestratorService } from '../orchestrator/orchestrator.service.js'
 import { PrismaService } from '../prisma/prisma.service.js'
 import { AuditService } from '../security/audit.service.js'
+import { sanitizeDisplayName } from '../security/sanitize.js'
 
 @Injectable()
 export class SessionsService {
@@ -31,6 +32,7 @@ export class SessionsService {
       mode: input.mode,
       settings,
       youtubeBroadcastId: input.youtubeBroadcastId,
+      youtubeBroadcastTitle: input.youtubeBroadcastTitle ? sanitizeDisplayName(input.youtubeBroadcastTitle, 150) || undefined : undefined,
     })
     return { session: toSessionDto(session) }
   }
@@ -144,10 +146,12 @@ function toSessionDto(session: Session) {
     id: session.id,
     streamerUserId: session.streamerUserId,
     youtubeBroadcastId: session.youtubeBroadcastId,
+    youtubeBroadcastTitle: session.youtubeBroadcastTitle,
     mode: session.mode as GameMode,
     status: session.status as SessionStatus,
     settings: SessionSettingsSchema.parse(session.settingsJson ?? {}),
     createdAt: session.createdAt.toISOString(),
+    startedAt: session.startedAt?.toISOString() ?? null,
     endedAt: session.endedAt?.toISOString() ?? null,
   }
 }

@@ -14,9 +14,9 @@ describe('MoveHistory', () => {
     render(<MoveHistory moves={['e4', 'e5', 'Nf3', 'Nc6', 'Bb5']} />)
     expect(rows()).toHaveLength(3)
     const cells = (i: number) => within(rows()[i]).getAllByRole('cell').map((c) => c.textContent)
-    expect(cells(0)).toEqual(['1', 'e4', 'e5'])
-    expect(cells(1)).toEqual(['2', 'Nf3', 'Nc6'])
-    expect(cells(2)).toEqual(['3', 'Bb5', '']) // Black has not replied yet
+    expect(cells(0)).toEqual(['1.', 'e4', 'e5'])
+    expect(cells(1)).toEqual(['2.', 'Nf3', 'Nc6'])
+    expect(cells(2)).toEqual(['3.', 'Bb5', '']) // Black has not replied yet
   })
 
   it('emphasises only the latest move', () => {

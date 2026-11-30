@@ -76,7 +76,7 @@ function show(data = sessionResponse()) {
 }
 const live = () => waitFor(() => expect(screen.getByTestId('connection-badge')).toHaveAttribute('data-state', 'open'))
 const status = () => screen.getByTestId('session-status')
-const candidateRows = () => within(screen.getByText('This round').closest('.ant-card') as HTMLElement).queryAllByRole('row').slice(1)
+const candidateRows = () => within(screen.getByTestId('round-panel')).queryAllByRole('listitem')
 const pieceOn = (square: string) => document.querySelector(`[data-square="${square}"] [data-piece]`)?.getAttribute('data-piece') ?? null
 const inSeconds = (n: number) => new Date(Date.now() + n * 1000).toISOString()
 
@@ -99,7 +99,7 @@ describe('real-time updates over a real WebSocket', () => {
     await waitFor(() => expect(screen.getByTestId('last-move')).toHaveTextContent('e4'))
 
     feed.send(events.roundOpened(inSeconds(20)))
-    await screen.findByText(/00:(19|20)/)
+    await waitFor(() => expect(screen.getByTestId('round-countdown')).toHaveTextContent(/0:(19|20)/))
 
     feed.send(events.roundUpdated())
     await waitFor(() => expect(candidateRows()).toHaveLength(3))

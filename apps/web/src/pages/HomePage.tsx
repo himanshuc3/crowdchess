@@ -7,7 +7,6 @@ import { Card, CardContent } from '@/components/ui/card'
 import { GoogleIcon } from '@/home/GoogleIcon'
 import { HeroBoard } from '@/home/HeroBoard'
 import { useDevLogin, useMe } from '@/hooks/useApi'
-import { readLastSession } from '@/hooks/useLastSession'
 
 const STEPS = [
   { number: '01', title: 'Sign in with Google', text: 'Use the account that owns your YouTube channel.' },
@@ -22,30 +21,26 @@ export function HomePage() {
   const login = useDevLogin()
   const [unavailable, setUnavailable] = useState(false)
   const signedIn = Boolean(me.data)
-  const lastSession = readLastSession() // the dashboard of the session last opened on this device, if any
 
   const start = async () => {
     if (signedIn) return navigate('/setup')
     if (!DEV_LOGIN_ENABLED) return setUnavailable(true)
     await login.mutateAsync(DEV_LOGIN_NAME)
-    navigate('/setup')
+    navigate('/sessions')
   }
 
   return (
     <div className="nb-root">
       <header className="mx-auto flex w-full max-w-[1280px] items-center justify-between px-6 py-5 md:px-10">
         <Brand />
-        {/* Signed out: the way in. Signed in: back to the dashboard, if there is one to go back to. */}
-        {!signedIn ? (
+        {signedIn ? (
+          <Button variant="neutral" size="lg" className="font-semibold" onClick={() => navigate('/sessions')}>
+            Your sessions
+          </Button>
+        ) : (
           <Button variant="neutral" size="lg" className="font-semibold" onClick={start} disabled={login.isPending}>
             Sign in
           </Button>
-        ) : (
-          lastSession && (
-            <Button variant="neutral" size="lg" className="font-semibold" onClick={() => navigate(`/dashboard/${lastSession}`)}>
-              Open dashboard
-            </Button>
-          )
         )}
       </header>
 

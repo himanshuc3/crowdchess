@@ -53,7 +53,7 @@ Bot API. A dashboard shows the board, the candidates, the countdown and the lead
 
 | Component | Responsibility | Where |
 | --- | --- | --- |
-| Dashboard | Setup wizard, live board/candidates/leaderboard, session controls | `apps/web` |
+| Dashboard | Sessions list, three-step setup wizard, live board/candidates/leaderboard, session controls | `apps/web` |
 | API | REST for setup and control, WebSocket for live updates, auth/security | `apps/api` |
 | Game loop | Follows the Lichess game, reconciles, runs rounds, sends the move | `apps/api/src/orchestrator` |
 | Chat ingestion | Reads the YouTube chat during a round, turns messages into candidates | `apps/api/src/ingestion` |
@@ -248,7 +248,7 @@ A mode is `GameModeStrategy.select({candidates, fen, ply, roundId}) → {selecte
 
 ## 2.9 Frontend (`apps/web/src`)
 
-- `setup/` is a four-step wizard (connect YouTube, pick broadcast, configure mode, create/start).
+- `setup/` is a three-step wizard (connect stream, configure, review and start). The pages are in `pages/`, the UI is built from the neobrutalism components in `components/ui` and themed in `styles/neo.css`.
 - `dashboard/DashboardStore.tsx` is the central store. On every WebSocket open it fetches
   `GET /api/sessions/:id`, buffers WebSocket events from the instant it opened, then replays the buffer
   over the REST answer (using `fenAtOpen` to void events for a stale round). This guarantees no missed or

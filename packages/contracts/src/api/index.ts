@@ -61,6 +61,8 @@ export type ListBroadcastsResponse = z.infer<typeof ListBroadcastsResponseSchema
 export const CreateSessionRequestSchema = z.object({
   mode: GameModeSchema,
   youtubeBroadcastId: z.string().optional(),
+  /** The stream's title as the streamer saw it; stored for display. */
+  youtubeBroadcastTitle: z.string().trim().max(150).optional(),
   settings: SessionSettingsSchema.partial().optional(),
 })
 export type CreateSessionRequest = z.infer<typeof CreateSessionRequestSchema>
@@ -109,15 +111,38 @@ export type StopSessionResponse = z.infer<typeof StopSessionResponseSchema>
 
 // ─── GET /api/sessions/:id ───
 
+// ─── GET /api/sessions ───
+
+/** The signed-in streamer's sessions, newest first. */
+export const ListSessionsResponseSchema = z.object({
+  sessions: z.array(
+    z.object({
+      id: z.string().uuid(),
+      streamerUserId: z.string().uuid(),
+      youtubeBroadcastId: z.string().nullable(),
+      youtubeBroadcastTitle: z.string().nullable(),
+      mode: GameModeSchema,
+      status: z.string(),
+      settings: SessionSettingsSchema,
+      createdAt: z.string().datetime(),
+      startedAt: z.string().datetime().nullable(),
+      endedAt: z.string().datetime().nullable(),
+    }),
+  ),
+})
+export type ListSessionsResponse = z.infer<typeof ListSessionsResponseSchema>
+
 export const GetSessionResponseSchema = z.object({
   session: z.object({
     id: z.string().uuid(),
     streamerUserId: z.string().uuid(),
     youtubeBroadcastId: z.string().nullable(),
+    youtubeBroadcastTitle: z.string().nullable(),
     mode: GameModeSchema,
     status: z.string(),
     settings: SessionSettingsSchema,
     createdAt: z.string().datetime(),
+    startedAt: z.string().datetime().nullable(),
     endedAt: z.string().datetime().nullable(),
   }),
   game: z
@@ -153,3 +178,9 @@ export const GetSessionResponseSchema = z.object({
   leaderboard: z.array(LeaderboardEntrySchema).default([]),
 })
 export type GetSessionResponse = z.infer<typeof GetSessionResponseSchema>
+
+// ─── GET /api/lichess/bot ───
+
+/** The Lichess account the bot plays as, so the streamer knows who to challenge. Null when no bot is configured. */
+export const BotAccountResponseSchema = z.object({ username: z.string().nullable() })
+export type BotAccountResponse = z.infer<typeof BotAccountResponseSchema>

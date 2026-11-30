@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { availableActions, SessionControls } from './SessionControls'
+import { availableActions, SessionControls, SessionStatus } from './SessionControls'
 
 describe('availableActions', () => {
   it.each([
@@ -20,21 +20,23 @@ describe('availableActions', () => {
 
 const buttons = () => screen.queryAllByRole('button').map((b) => b.textContent?.trim())
 
-describe('SessionControls', () => {
+describe('SessionStatus', () => {
   it('shows the status in words', () => {
-    const { rerender } = render(<SessionControls status="STREAMER_TURN" onAction={vi.fn()} />)
+    const { rerender } = render(<SessionStatus status="STREAMER_TURN" />)
     expect(screen.getByTestId('session-status')).toHaveTextContent('Your move')
-    rerender(<SessionControls status="AUDIENCE_TURN" onAction={vi.fn()} />)
+    rerender(<SessionStatus status="AUDIENCE_TURN" />)
     expect(screen.getByTestId('session-status')).toHaveTextContent('Viewers are choosing')
-    rerender(<SessionControls status="WAITING_FOR_LICHESS_CHALLENGE" onAction={vi.fn()} />)
+    rerender(<SessionStatus status="WAITING_FOR_LICHESS_CHALLENGE" />)
     expect(screen.getByTestId('session-status')).toHaveTextContent('Waiting for your challenge on Lichess')
   })
+})
 
-  it('offers pause and stop in a running session, resume and stop when paused, nothing when over', () => {
+describe('SessionControls', () => {
+  it('offers pause and end in a running session, resume and end when paused, nothing when over', () => {
     const { rerender } = render(<SessionControls status="STREAMER_TURN" onAction={vi.fn()} />)
-    expect(buttons()).toEqual(['Pause', 'Stop'])
+    expect(buttons()).toEqual(['Pause voting', 'End session'])
     rerender(<SessionControls status="PAUSED" onAction={vi.fn()} />)
-    expect(buttons()).toEqual(['Resume', 'Stop'])
+    expect(buttons()).toEqual(['Resume voting', 'End session'])
     rerender(<SessionControls status="COMPLETED" onAction={vi.fn()} />)
     expect(buttons()).toEqual([])
     expect(screen.getByText('This session has ended.')).toBeInTheDocument()
@@ -43,44 +45,38 @@ describe('SessionControls', () => {
   it('asks before pausing, and only pauses on confirmation', async () => {
     const onAction = vi.fn()
     render(<SessionControls status="STREAMER_TURN" onAction={onAction} />)
-    await userEvent.click(screen.getByRole('button', { name: /Pause/ }))
+    await userEvent.click(screen.getByRole('button', { name: /Pause voting/ }))
     expect(await screen.findByText('Pause the session?')).toBeInTheDocument()
     expect(onAction).not.toHaveBeenCalled()
+    await userEvent.click(await screen.findByRole('button', { name: 'Pause' }))
+    expect(onAction).toHaveBeenCalledWith('pause')
   })
 
-  it('stopping needs a confirmation that says what stopping does', async () => {
+  it('ending needs a confirmation that says what ending does', async () => {
     const onAction = vi.fn()
     render(<SessionControls status="STREAMER_TURN" onAction={onAction} />)
-    await userEvent.click(screen.getByRole('button', { name: /Stop/ }))
-    expect(await screen.findByText('Stop the session?')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /End session/ }))
+    expect(await screen.findByText('End the session?')).toBeInTheDocument()
     expect(screen.getByText(/ends the session and the game on Lichess/)).toBeInTheDocument()
     expect(onAction).not.toHaveBeenCalled()
 
-    await userEvent.click(screen.getByRole('button', { name: 'Stop session' }))
+    const confirm = (await screen.findAllByRole('button', { name: 'End session' })).at(-1)!
+    await userEvent.click(confirm)
     expect(onAction).toHaveBeenCalledWith('stop')
   })
 
   it('declining the confirmation does nothing', async () => {
     const onAction = vi.fn()
     render(<SessionControls status="STREAMER_TURN" onAction={onAction} />)
-    await userEvent.click(screen.getByRole('button', { name: /Stop/ }))
+    await userEvent.click(screen.getByRole('button', { name: /End session/ }))
     await userEvent.click(await screen.findByRole('button', { name: 'Keep going' }))
     expect(onAction).not.toHaveBeenCalled()
-  })
-
-  it('confirmed pause is sent', async () => {
-    const onAction = vi.fn()
-    render(<SessionControls status="AUDIENCE_TURN" onAction={onAction} />)
-    await userEvent.click(screen.getByRole('button', { name: /Pause/ }))
-    const confirm = (await screen.findAllByRole('button', { name: 'Pause' })).find((b) => b.classList.contains('ant-btn-primary'))!
-    await userEvent.click(confirm)
-    expect(onAction).toHaveBeenCalledWith('pause')
   })
 
   it('resumes straight away, without asking', async () => {
     const onAction = vi.fn()
     render(<SessionControls status="PAUSED" onAction={onAction} />)
-    await userEvent.click(screen.getByRole('button', { name: /Resume/ }))
+    await userEvent.click(screen.getByRole('button', { name: /Resume voting/ }))
     expect(onAction).toHaveBeenCalledWith('resume')
   })
 
@@ -93,8 +89,8 @@ describe('SessionControls', () => {
 
   it('shows which action is in flight and blocks the others', () => {
     render(<SessionControls status="STREAMER_TURN" pending="pause" onAction={vi.fn()} />)
-    expect(screen.getByRole('button', { name: /Pause/ })).toHaveClass('ant-btn-loading')
-    expect(screen.getByRole('button', { name: /Stop/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Pausing/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /End session/ })).toBeDisabled()
   })
 
   it('shows why an action failed', () => {

@@ -7,7 +7,7 @@ CrowdChess turns a livestream audience from passive viewers into an active chess
 ## Tech Stack
 
 - **Backend:** Node.js + TypeScript + NestJS
-- **Frontend:** React + TypeScript + Vite + Ant Design v5
+- **Frontend:** React + TypeScript + Vite + Tailwind v4 with neobrutalism components (Base UI)
 - **Monorepo:** Turborepo + pnpm workspaces
 - **Database:** PostgreSQL + Prisma
 - **Cache/Coordination:** Redis
@@ -115,7 +115,7 @@ docker compose --profile e2e down
 
 ## Demo guide (Appendix B)
 
-1. Sign in, connect YouTube, pick the live broadcast, choose a mode and **Create and start** (the setup wizard).
+1. Sign in from the home page, then **Start a new session**: connect YouTube and pick the live stream, configure how viewers play, review, and **Create and start** (the three-step setup wizard). The match screen then tells you to challenge the bot on Lichess.
 2. Challenge the CrowdChess bot account on Lichess from your own account; the bot accepts.
 3. The dashboard shows the board; the audience plays Black.
 4. Make a White move on Lichess.
