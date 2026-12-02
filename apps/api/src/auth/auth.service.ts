@@ -27,6 +27,11 @@ export class AuthService {
     this.secret = resolveJwtSecret(config)
   }
 
+  /** The development sign-in: only when explicitly enabled, and never in production. */
+  get devLoginAllowed(): boolean {
+    return this.config.ALLOW_DEV_LOGIN && this.config.NODE_ENV !== 'production'
+  }
+
   issueToken(userId: string): string {
     return signToken(userId, this.secret, TOKEN_TTL_SECONDS)
   }

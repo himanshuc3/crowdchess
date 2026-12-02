@@ -6,7 +6,7 @@ import { loadConfig } from '@crowdchess/config'
 import { createApp } from '../src/create-app.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
 
-const config = loadConfig({ ...process.env, NODE_ENV: 'development' })
+const config = loadConfig({ ...process.env, NODE_ENV: 'development', ALLOW_DEV_LOGIN: 'true' })
 const app = await createApp({ config, logLevel: 'warn' })
 await app.listen(0, '127.0.0.1')
 const { port } = app.getHttpServer().address() as { port: number }

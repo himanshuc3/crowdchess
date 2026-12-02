@@ -9,7 +9,7 @@ import { createApp } from '../src/create-app.js'
 import { PrismaService } from '../src/prisma/prisma.service.js'
 
 const mock = await MockLichess.start()
-const config = loadConfig({ ...process.env, NODE_ENV: 'development', LICHESS_BOT_TOKEN: mock.token, LICHESS_BASE_URL: mock.url })
+const config = loadConfig({ ...process.env, NODE_ENV: 'development', ALLOW_DEV_LOGIN: 'true', LICHESS_BOT_TOKEN: mock.token, LICHESS_BASE_URL: mock.url })
 const app = await createApp({ config, logLevel: 'warn' })
 await app.listen(0, '127.0.0.1')
 const { port } = app.getHttpServer().address() as { port: number }

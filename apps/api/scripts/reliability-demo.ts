@@ -17,6 +17,7 @@ youtube.addBroadcast({ id: 'live1', title: 'Chess vs chat' })
 const config = loadConfig({
   ...process.env,
   NODE_ENV: 'development',
+  ALLOW_DEV_LOGIN: 'true',
   LICHESS_BOT_TOKEN: lichess.token,
   LICHESS_BASE_URL: lichess.url,
   YOUTUBE_CLIENT_ID: youtube.clientId,

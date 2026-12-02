@@ -73,6 +73,8 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
       # The API sits behind the bundled nginx: one proxy hop.
       TRUST_PROXY: ${TRUST_PROXY:-1}
+      # Development sign-in (no Google needed). Ignored when CROWDCHESS_ENV=production.
+      ALLOW_DEV_LOGIN: ${ALLOW_DEV_LOGIN:-true}
       LICHESS_BOT_TOKEN: ${LICHESS_BOT_TOKEN:-}
       LICHESS_BASE_URL: ${LICHESS_BASE_URL:-}
       YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}

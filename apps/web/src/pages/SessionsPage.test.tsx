@@ -47,7 +47,7 @@ const detail = (over: Record<string, unknown> = {}) =>
 
 beforeEach(() => {
   window.localStorage.clear()
-  routes = { 'GET /api/auth/me': json(200, { user: { id: USER_ID, displayName: 'Ada' } }) }
+  routes = { 'GET /api/auth/me': json(200, { user: { id: USER_ID, displayName: 'Ada', lichessUsername: null } }) }
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {

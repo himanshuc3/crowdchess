@@ -1,5 +1,6 @@
 import {
   ConnectYouTubeResponseSchema,
+  MeResponseSchema,
   CreateSessionResponseSchema,
   GetSessionResponseSchema,
   BotAccountResponseSchema,
@@ -34,7 +35,6 @@ const SessionControlResponseSchema = z.object({
 })
 export type SessionControlResponse = z.infer<typeof SessionControlResponseSchema>
 
-const MeResponseSchema = z.object({ user: z.object({ id: z.string().uuid(), displayName: z.string() }) })
 
 export type SessionAction = 'start' | 'pause' | 'resume' | 'stop'
 

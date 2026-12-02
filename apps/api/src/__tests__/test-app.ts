@@ -15,6 +15,7 @@ export function testConfig(overrides: Record<string, string | undefined> = {}): 
     DATABASE_URL: TEST_DATABASE_URL,
     REDIS_URL: process.env.REDIS_URL ?? 'redis://localhost:6379',
     JWT_SECRET: TEST_JWT_SECRET,
+    ALLOW_DEV_LOGIN: 'true', // the tests sign in with the development sign-in
     ...overrides,
   })
 }

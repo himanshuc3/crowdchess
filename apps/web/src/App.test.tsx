@@ -38,7 +38,7 @@ beforeEach(() => {
   window.localStorage.clear()
   vi.stubGlobal('WebSocket', FakeSocket)
   routes = {
-    'GET /api/auth/me': json(200, { user: { id: USER_ID, displayName: 'Ada' } }),
+    'GET /api/auth/me': json(200, { user: { id: USER_ID, displayName: 'Ada', lichessUsername: null } }),
     [`GET /api/sessions/${SESSION_ID}`]: json(200, { session: SESSION, game: GAME, round: null }),
   }
   vi.stubGlobal(

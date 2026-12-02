@@ -1383,3 +1383,42 @@ pnpm e2e
 - **Regression check:** against the old code the test fails, because the gaps stay constant. The test passed 5 runs out of 5.
 - **Existing tests:** the existing retry and refusal tests still pass. The e2e AC-10 outage test (two failed sends, retried at 0.3 s and 0.6 s) still passes.
 - **Full run:** `pnpm turbo build test` passes 22/22 (API 192). `pnpm e2e` passes 19/19.
+
+## Task H6: User identity fields and dev-login gating
+### Steps
+- **Schema:** `packages/database/prisma/schema.prisma` adds these `User` fields, all nullable so development users work:
+  - `googleSub`, unique
+  - `email`
+  - `lichessUserId`, indexed
+  - `lichessUsername`
+  - `lichessVerifiedAt`
+- **Migration:** `migrations/20261203120000_user_identity/migration.sql`, hand-written in Prisma's style.
+- **Contracts:** `packages/contracts/src/api/index.ts` adds `LichessUsernameSchema`, `AuthUserSchema` (`id`, `displayName`, `lichessUsername | null`) and `MeResponseSchema`. The web client uses the shared schema instead of its own copy.
+- **API sign-in:**
+  - `AuthService.devLoginAllowed` is `ALLOW_DEV_LOGIN && NODE_ENV !== 'production'`. Otherwise `POST /api/auth/dev-login` is a 404.
+  - Dev-login takes an optional `lichessUsername`, stored as verified (`lichessUserId` lowercased, `lichessVerifiedAt` set).
+  - `/me` and dev-login return `lichessUsername`.
+- **Flag turned on:** `ALLOW_DEV_LOGIN=true` is set in `testConfig()`, in the e2e harness and in every demo script.
+- **Config files:**
+  - `.env.example` sets `ALLOW_DEV_LOGIN=true` with a comment.
+  - Compose sets `ALLOW_DEV_LOGIN: ${ALLOW_DEV_LOGIN:-true}`, which production ignores.
+  - The local `.env` got `ALLOW_DEV_LOGIN=true` appended. It's git-ignored and the line is not a secret. Without it, `pnpm dev` sign-in would stop working.
+- **Test fixtures:** the web fixtures for `/api/auth/me` and the mock backend include `lichessUsername`.
+### Commands
+```
+pnpm --filter @crowdchess/database db:generate
+docker exec crowdchess-postgres-1 psql -U crowdchess -d crowdchess -c 'CREATE DATABASE crowdchess_shadow_check'
+npx prisma migrate diff --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma --shadow-database-url …/crowdchess_shadow_check --exit-code   # "No difference detected."
+npx dotenv -e ../../.env -- prisma migrate deploy && pnpm db:migrate   # "Already in sync"
+cd apps/api && pnpm vitest run src/__tests__/rest.test.ts
+pnpm turbo build test && pnpm e2e
+docker compose up -d --build api   # entrypoint applies migrations; dev-login through nginx
+```
+### Verified
+- **Migration:** the hand-written migration matches the schema exactly (`migrate diff` exit code 0). It applies to the development database, and `pnpm db:migrate` reports "Already in sync".
+- **Dev-login gating:** a 404 in production even with the flag, and a 404 when the flag is unset.
+- **Lichess username:** `lichessUsername` is stored as verified and returned by `/me` (validated with the shared schema). An invalid username gets 400.
+- **Full run:** `pnpm turbo build test` passes 22/22 (API 194, web 318). `pnpm e2e` passes 19/19.
+- **Docker:** the entrypoint reports "7 migrations found, no pending". Dev-login through nginx returns `lichessUsername`.
+### Learnings
+- Point `prisma migrate diff` at a separate throwaway database for the shadow, not a `?schema=` on the main one. With a schema parameter it compared the wrong schemas and reported every table as changed.

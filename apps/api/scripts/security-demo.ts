@@ -11,6 +11,7 @@ const youtube = await MockYoutube.start()
 const config = loadConfig({
   ...process.env,
   NODE_ENV: 'development',
+  ALLOW_DEV_LOGIN: 'true',
   YOUTUBE_CLIENT_ID: youtube.clientId,
   YOUTUBE_CLIENT_SECRET: youtube.clientSecret,
   YOUTUBE_REDIRECT_URI: 'http://localhost:3000/oauth/youtube',

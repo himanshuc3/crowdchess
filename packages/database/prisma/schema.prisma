@@ -18,10 +18,21 @@ model User {
   id          String   @id @default(uuid())
   displayName String
   createdAt   DateTime @default(now())
+  // Google account ("sub" claim of the ID token): the streamer's identity. Null only for
+  // development sign-in users.
+  googleSub   String?  @unique
+  email       String?
+  // The Lichess account the streamer proved is theirs (Lichess OAuth). Only that account's
+  // challenges are accepted. `lichessUserId` is Lichess's lowercase id, `lichessUsername` its display form.
+  lichessUserId     String?
+  lichessUsername   String?
+  lichessVerifiedAt DateTime?
 
   youtubeConnections     YoutubeConnection[]
   lichessBotConnections  LichessBotConnection[]
   sessions               Session[]
+
+  @@index([lichessUserId])
 }
 
 // ─── YouTube Connection: OAuth connection per user ───

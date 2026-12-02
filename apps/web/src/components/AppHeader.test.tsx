@@ -19,7 +19,7 @@ beforeEach(() => {
       const key = `${init?.method ?? 'GET'} ${url}`
       calls.push(key)
       if (key === 'GET /api/auth/me') {
-        return signedOut ? new Response(JSON.stringify({ message: 'no' }), { status: 401 }) : new Response(JSON.stringify({ user: { id: USER_ID, displayName: 'Ada' } }), { status: 200 })
+        return signedOut ? new Response(JSON.stringify({ message: 'no' }), { status: 401 }) : new Response(JSON.stringify({ user: { id: USER_ID, displayName: 'Ada', lichessUsername: null } }), { status: 200 })
       }
       if (key === 'POST /api/auth/logout') {
         signedOut = true

@@ -3,6 +3,22 @@ import { GameModeSchema } from '../models/enums.js'
 import { CandidateSummarySchema, LeaderboardEntrySchema } from '../events/index.js'
 import { SessionSettingsSchema } from '../models/index.js'
 
+// ─── Signed-in streamer (GET /api/auth/me, and every sign-in route) ───
+
+/** A Lichess username as Lichess allows it: 2–30 letters, digits, `_` or `-`, starting with a letter or digit. */
+export const LichessUsernameSchema = z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{1,29}$/, 'is not a valid Lichess username')
+
+export const AuthUserSchema = z.object({
+  id: z.string().uuid(),
+  displayName: z.string(),
+  /** The Lichess account the streamer proved is theirs; null until verified. */
+  lichessUsername: z.string().nullable(),
+})
+export type AuthUser = z.infer<typeof AuthUserSchema>
+
+export const MeResponseSchema = z.object({ user: AuthUserSchema })
+export type MeResponse = z.infer<typeof MeResponseSchema>
+
 // ─── Broadcast (YouTube) ───
 
 export const BroadcastSchema = z.object({

@@ -17,7 +17,7 @@ import { WebSocket, WebSocketServer } from 'ws'
 const PORT = Number(process.env.PORT ?? 3101)
 const ROUND_SECONDS = Number(process.env.ROUND_SECONDS ?? 12)
 const SESSION_ID = '550e8400-e29b-41d4-a716-446655440000'
-const USER = { id: '550e8400-e29b-41d4-a716-446655440099', displayName: 'Demo Streamer' }
+const USER = { id: '550e8400-e29b-41d4-a716-446655440099', displayName: 'Demo Streamer', lichessUsername: 'demo_streamer' }
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
 
 // Scripted game: what the streamer plays, and what the viewers are choosing between each time.

@@ -14,7 +14,7 @@ vi.mock('@/auth/dev-login', () => ({
   DEV_LOGIN_NAME: 'Streamer',
 }))
 
-const USER = { id: USER_ID, displayName: 'Ada' }
+const USER = { id: USER_ID, displayName: 'Ada', lichessUsername: null }
 const json = (status: number, body: unknown) => () => new Response(JSON.stringify(body), { status })
 
 let routes: Record<string, () => Response>

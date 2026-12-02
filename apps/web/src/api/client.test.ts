@@ -51,7 +51,7 @@ describe('requests', () => {
   })
 
   it('prefixes a configured base URL', async () => {
-    const fetchMock = vi.fn(async (_url: string) => json(200, { user: { id: SESSION.streamerUserId, displayName: 'Ada' } }))
+    const fetchMock = vi.fn(async (_url: string) => json(200, { user: { id: SESSION.streamerUserId, displayName: 'Ada', lichessUsername: null } }))
     await createApiClient({ baseUrl: 'https://api.example', fetch: fetchMock as unknown as typeof fetch }).me()
     expect(String(fetchMock.mock.calls[0][0])).toBe('https://api.example/api/auth/me')
   })

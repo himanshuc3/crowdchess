@@ -3,12 +3,13 @@ import request from 'supertest'
 import {
   CreateSessionResponseSchema,
   GetSessionResponseSchema,
+  MeResponseSchema,
   PauseSessionResponseSchema,
   StartSessionResponseSchema,
   StopSessionResponseSchema,
 } from '@crowdchess/contracts'
 import { PrismaService } from '../prisma/prisma.service.js'
-import { idleLichessAdapter, productionConfig, startTestApp, type TestApp } from './test-app.js'
+import { idleLichessAdapter, productionConfig, startTestApp, testConfig, type TestApp } from './test-app.js'
 
 let server: TestApp
 const http = () => request(server.url)
@@ -49,13 +50,34 @@ describe('auth', () => {
     await http().post('/api/auth/dev-login').send({ displayName: '   ' }).expect(400)
   })
 
-  it('does not exist in production', async () => {
-    const prod = await startTestApp({ config: productionConfig(), orchestrator: { adapter: idleLichessAdapter } })
+  it('does not exist in production, even with ALLOW_DEV_LOGIN=true', async () => {
+    const prod = await startTestApp({ config: productionConfig({ ALLOW_DEV_LOGIN: 'true' }), orchestrator: { adapter: idleLichessAdapter } })
     try {
       await request(prod.url).post('/api/auth/dev-login').send({ displayName: 'x' }).expect(404)
     } finally {
       await prod.close()
     }
+  })
+
+  it('does not exist unless ALLOW_DEV_LOGIN=true', async () => {
+    const off = await startTestApp({ config: testConfig({ ALLOW_DEV_LOGIN: undefined }) })
+    try {
+      await request(off.url).post('/api/auth/dev-login').send({ displayName: 'x' }).expect(404)
+    } finally {
+      await off.close()
+    }
+  })
+
+  it('takes an optional Lichess username as verified, and /me reports it', async () => {
+    const plain = await http().post('/api/auth/dev-login').send({ displayName: 'Plain' }).expect(200)
+    expect(plain.body.user.lichessUsername).toBeNull()
+    const res = await http().post('/api/auth/dev-login').send({ displayName: 'Magnus', lichessUsername: 'DrNykterstein' }).expect(200)
+    const me = MeResponseSchema.parse((await http().get('/api/auth/me').set(bearer(res.body.token)).expect(200)).body)
+    expect(me.user).toEqual({ id: res.body.user.id, displayName: 'Magnus', lichessUsername: 'DrNykterstein' })
+    const stored = await server.app.get(PrismaService).user.findUniqueOrThrow({ where: { id: me.user.id } })
+    expect(stored).toMatchObject({ lichessUserId: 'drnykterstein', lichessUsername: 'DrNykterstein', googleSub: null })
+    expect(stored.lichessVerifiedAt).toBeInstanceOf(Date)
+    await http().post('/api/auth/dev-login').send({ displayName: 'x', lichessUsername: 'not a name!' }).expect(400)
   })
 
   it('protects every session and YouTube route', async () => {
