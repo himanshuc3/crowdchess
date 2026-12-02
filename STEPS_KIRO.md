@@ -1358,3 +1358,28 @@ pnpm e2e
 - `vi.spyOn(prisma.round, 'findFirst')` makes Prisma's delegate method lose its `this`, and every lookup then returns nothing. Spy through a bound copy instead.
 - The first version of the test only counted the new query's exact shape, so it also passed against the old code. Counting every `findFirst` for an OPEN round fixed that. Running each new test against the old code is how this was caught.
 - A stale cache can't drop the first message of a new round in practice. Before a round opens, the streamer's move publishes `game.state` and the previous round's `round.closed` arrives, and both clear the cache. Chat is polled at most once a second.
+
+## Task H5: Back off on failed move submissions, then pause
+### Steps
+- `apps/api/src/orchestrator/game-loop.ts`, `dispatch()`, for network trouble or Lichess being down:
+  - The wait before each re-send doubles from `retryDelayMs` (default 5 s), capped at `maxRetryDelayMs` (default 60 s).
+  - After `maxSendAttempts` failures in a row (default 8, about 4 minutes: 5+10+20+40+60+60+60 s), the session pauses with "Lichess is unreachable: sending <uci> failed N times in a row (last: …). The move will be sent on resume."
+  - The command stays `PENDING`. Resuming runs the reconcile that already exists, which sends the same command again.
+- Failures are counted in memory per game run (`run.sendFailures`), not from `MoveCommand.attempts` as the plan said. A pause resets the count, so resuming gets a fresh series of attempts instead of pausing again after one failure. `attempts` is still incremented and shows the total.
+- Both settings are available on `GameLoopDeps` and `OrchestratorOptions`.
+- `apps/api/src/__tests__/game-loop.test.ts`: new test "waits longer after each failed send, pauses when Lichess stays unreachable, and sends the move on resume".
+### Commands
+```
+cd apps/api && pnpm build && pnpm vitest run src/__tests__/game-loop.test.ts -t "sending the move"
+git stash push apps/api/src/orchestrator/{game-loop,orchestrator.service}.ts && pnpm vitest run … -t "waits longer" && git stash pop   # against the old code
+for i in 1 2 3 4 5; do pnpm vitest run src/__tests__/game-loop.test.ts -t "waits longer"; done   # timing test, checked for flakiness
+pnpm turbo build test
+pnpm e2e
+```
+### Verified
+- **Backoff:** with base 40 ms and a cap of 4 attempts, the gaps grow (about 40, 80 and 160 ms, each more than 1.4× the previous).
+- **Pause:** the session pauses with the reason, nothing is sent while paused, and the command is `PENDING` with `attempts: 4`.
+- **Resume:** after Lichess is back, `e7e5` is played once, the command is `CONFIRMED` and there is only one command.
+- **Regression check:** against the old code the test fails, because the gaps stay constant. The test passed 5 runs out of 5.
+- **Existing tests:** the existing retry and refusal tests still pass. The e2e AC-10 outage test (two failed sends, retried at 0.3 s and 0.6 s) still passes.
+- **Full run:** `pnpm turbo build test` passes 22/22 (API 192). `pnpm e2e` passes 19/19.

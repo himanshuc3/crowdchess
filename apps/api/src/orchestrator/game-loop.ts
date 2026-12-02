@@ -72,8 +72,12 @@ export interface GameLoopDeps {
   scores?: ScoreService
   publish: (event: WSEvent) => void | Promise<void>
   logger: LoopLogger
-  /** How long to wait before re-sending a move after a transient failure. */
+  /** First wait before re-sending a move after a transient failure; doubles each time. Default 5 s. */
   retryDelayMs?: number
+  /** Longest wait between re-sends. Default 60 s. */
+  maxRetryDelayMs?: number
+  /** Failed sends in a row after which the session pauses for the streamer. Default 8 (about 4 minutes). */
+  maxSendAttempts?: number
   /** How long to wait before reopening a Lichess game stream that gave up. */
   streamRetryMs?: number
   /** Absent when YouTube chat is not available; rounds then close immediately with the bot's move. */
@@ -102,6 +106,8 @@ interface GameRun {
   deadlineFor?: string
   /** A confirmed round whose points could not be recorded; tried again at the next reconcile. */
   unscoredRound?: string
+  /** Sends of the current move that failed in a row (network trouble); the pause resets it. */
+  sendFailures?: number
   stopped: boolean
 }
 
@@ -684,6 +690,7 @@ export class GameLoop {
 
     try {
       await adapter!.submitMove(run.lichessGameId, command.uci)
+      run.sendFailures = 0
       await outbox.markSent(roundId)
     } catch (err) {
       const message = (err as Error).message
@@ -714,13 +721,24 @@ export class GameLoop {
         await outbox.markFailed(roundId, message)
         await this.apply(run.sessionId, { type: 'FAIL' }, `cannot send moves to Lichess: ${message}`)
       } else {
-        // Network trouble or Lichess down. The command stays PENDING and is tried again shortly.
-        logger.warn(`Game ${run.lichessGameId}: sending ${command.uci} failed, will retry: ${message}`)
+        // Network trouble or Lichess down. The command stays PENDING and is tried again, waiting
+        // longer each time. If Lichess stays unreachable the session pauses so the streamer knows
+        // (the bot's clock is running); resuming sends the same move again.
         await outbox.recordRetryableError(roundId, message)
+        const failures = (run.sendFailures ?? 0) + 1
+        if (failures >= (this.deps.maxSendAttempts ?? 8)) {
+          run.sendFailures = 0 // resuming starts a fresh series of attempts
+          logger.warn(`Game ${run.lichessGameId}: sending ${command.uci} failed ${failures} times in a row; pausing`)
+          await this.apply(run.sessionId, { type: 'PAUSE' }, `Lichess is unreachable: sending ${command.uci} failed ${failures} times in a row (last: ${message}). The move will be sent on resume.`)
+          return
+        }
+        run.sendFailures = failures
+        const delay = Math.min(this.deps.maxRetryDelayMs ?? 60_000, (this.deps.retryDelayMs ?? 5_000) * 2 ** (failures - 1))
+        logger.warn(`Game ${run.lichessGameId}: sending ${command.uci} failed, retrying in ${delay}ms: ${message}`)
         const timer = setTimeout(() => {
           run.timers.delete(timer)
           void this.enqueue(run, () => this.dispatch(run, roundId))
-        }, this.deps.retryDelayMs ?? 5_000)
+        }, delay)
         timer.unref?.()
         run.timers.add(timer)
       }

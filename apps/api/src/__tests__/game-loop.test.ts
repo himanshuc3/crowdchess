@@ -24,12 +24,13 @@ afterEach(async () => {
 })
 
 /** Starts the full app wired to the mock Lichess, with fast retries. */
-async function startApp(options: { eventChannel?: string; retryDelayMs?: number } = {}) {
+async function startApp(options: { eventChannel?: string; retryDelayMs?: number; maxSendAttempts?: number } = {}) {
   const app = await startTestApp({
     config: testConfig({ LICHESS_BOT_TOKEN: mock.token, LICHESS_BASE_URL: mock.url }),
     eventChannel: options.eventChannel,
     orchestrator: {
       retryDelayMs: options.retryDelayMs ?? 50,
+      maxSendAttempts: options.maxSendAttempts,
       clientOptions: { maxRetries: 0 },
       adapterOptions: { backoff: { baseMs: 5, maxMs: 20, jitter: 0 } },
     },
@@ -218,6 +219,48 @@ describe('sending the move', () => {
     expect(commands[0]).toMatchObject({ status: 'CONFIRMED', uci: 'e7e5' })
     // Two failed sends were counted before the one that worked.
     expect(commands[0].attempts).toBe(3)
+  })
+
+  it('waits longer after each failed send, pauses when Lichess stays unreachable, and sends the move on resume', async () => {
+    const app = await startApp({ retryDelayMs: 40, maxSendAttempts: 4 })
+    const token = await signIn(app)
+    const sessionId = await createSession(app, token)
+    await startGame(app, token, sessionId)
+    await waitForStatus(app, token, sessionId, 'STREAMER_TURN')
+    mock.failNext(1000, 503, { path: /\/move\// })
+    mock.playStreamerMove('game1', 'e2e4')
+
+    // Note when each failed send is recorded.
+    const prisma = app.app.get(PrismaService)
+    const seenAt: number[] = []
+    await vi.waitFor(async () => {
+      const command = await prisma.moveCommand.findFirst({ where: { gameId: (await dbGame(app, sessionId)).id } })
+      while (command && seenAt.length < command.attempts) seenAt.push(Date.now())
+      expect(seenAt.length).toBe(4)
+    }, { timeout: 5000, interval: 5 })
+    const gaps = seenAt.slice(1).map((t, i) => t - seenAt[i])
+    // 40 ms, 80 ms, 160 ms: each wait about twice the one before.
+    expect(gaps[0]).toBeGreaterThanOrEqual(30)
+    expect(gaps[1]).toBeGreaterThan(gaps[0] * 1.4)
+    expect(gaps[2]).toBeGreaterThan(gaps[1] * 1.4)
+
+    await waitForStatus(app, token, sessionId, 'PAUSED')
+    const pause = await prisma.sessionTransition.findFirstOrThrow({ where: { sessionId, event: 'PAUSE' }, orderBy: { id: 'desc' } })
+    expect(pause.reason).toMatch(/Lichess is unreachable: sending e7e5 failed 4 times in a row.*sent on resume/)
+    // Nothing more is tried while paused, and the move is still waiting to be sent.
+    await new Promise((r) => setTimeout(r, 400))
+    const waiting = await prisma.moveCommand.findFirstOrThrow({ where: { gameId: (await dbGame(app, sessionId)).id } })
+    expect(waiting).toMatchObject({ status: 'PENDING', attempts: 4 })
+    expect(mock.botMoves).toEqual([])
+
+    // Lichess is back; the streamer resumes and the same move is played, once.
+    mock.clearFailures()
+    await request(app.url).post(`/api/sessions/${sessionId}/resume`).set('Authorization', `Bearer ${token}`).expect(200)
+    await vi.waitFor(() => expect(mock.botMoves).toEqual(['game1:e7e5']), { timeout: 4000 })
+    await waitForStatus(app, token, sessionId, 'STREAMER_TURN')
+    const commands = await prisma.moveCommand.findMany({ where: { gameId: (await dbGame(app, sessionId)).id } })
+    expect(commands).toHaveLength(1)
+    expect(commands[0]).toMatchObject({ status: 'CONFIRMED', uci: 'e7e5' })
   })
 
   it('records a refusal from Lichess, does not resend it, and asks again for the same ply', async () => {
