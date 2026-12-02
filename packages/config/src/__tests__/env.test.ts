@@ -50,9 +50,9 @@ describe('loadConfig', () => {
   })
 
   it('coerces PORT and NODE_ENV', () => {
-    const config = loadConfig({ ...VALID, PORT: '8080', NODE_ENV: 'production' })
+    const config = loadConfig({ ...VALID, PORT: '8080', NODE_ENV: 'test' })
     expect(config.PORT).toBe(8080)
-    expect(config.NODE_ENV).toBe('production')
+    expect(config.NODE_ENV).toBe('test')
   })
 
   it('rejects missing required variables, reporting all of them at once', () => {
@@ -116,6 +116,64 @@ describe('loadConfig', () => {
     } finally {
       process.env = saved
     }
+  })
+
+  describe('production', () => {
+    const PRODUCTION = {
+      ...VALID,
+      NODE_ENV: 'production',
+      JWT_SECRET: 'j'.repeat(32),
+      ENCRYPTION_KEY: 'e'.repeat(32),
+      LICHESS_BOT_TOKEN: 'lip_bot',
+      LICHESS_REDIRECT_URI: 'https://crowdchess.example/oauth/lichess',
+      YOUTUBE_CLIENT_ID: 'client-id',
+      YOUTUBE_CLIENT_SECRET: 'client-secret',
+      YOUTUBE_REDIRECT_URI: 'https://crowdchess.example/oauth/youtube',
+      GOOGLE_SIGNIN_REDIRECT_URI: 'https://crowdchess.example/oauth/google',
+    }
+    const REQUIRED = [
+      'ENCRYPTION_KEY',
+      'GOOGLE_SIGNIN_REDIRECT_URI',
+      'JWT_SECRET',
+      'LICHESS_BOT_TOKEN',
+      'LICHESS_REDIRECT_URI',
+      'YOUTUBE_CLIENT_ID',
+      'YOUTUBE_CLIENT_SECRET',
+      'YOUTUBE_REDIRECT_URI',
+    ]
+
+    it('starts with every secret and setting in place', () => {
+      expect(loadConfig(PRODUCTION).NODE_ENV).toBe('production')
+    })
+
+    it('names every missing variable at once', () => {
+      const issues = issuesFor({ ...VALID, NODE_ENV: 'production' })
+      expect(issues.map((i) => i.variable).sort()).toEqual(REQUIRED)
+      expect(issues.every((i) => i.message === 'is required in production')).toBe(true)
+    })
+
+    it('rejects short secrets without echoing them', () => {
+      const issues = issuesFor({ ...PRODUCTION, JWT_SECRET: 'SHORTSECRET', ENCRYPTION_KEY: 'SHORTKEY' })
+      expect(issues.map((i) => i.variable).sort()).toEqual(['ENCRYPTION_KEY', 'JWT_SECRET'])
+      expect(JSON.stringify(issues)).not.toMatch(/SHORT/)
+    })
+
+    it('requires none of them outside production', () => {
+      expect(() => loadConfig({ ...VALID, NODE_ENV: 'development' })).not.toThrow()
+      expect(() => loadConfig({ ...VALID, NODE_ENV: 'test' })).not.toThrow()
+    })
+  })
+
+  it('reads ALLOW_DEV_LOGIN as a boolean, off by default', () => {
+    expect(loadConfig(VALID).ALLOW_DEV_LOGIN).toBe(false)
+    expect(loadConfig({ ...VALID, ALLOW_DEV_LOGIN: 'true' }).ALLOW_DEV_LOGIN).toBe(true)
+    expect(issuesFor({ ...VALID, ALLOW_DEV_LOGIN: 'yes' }).map((i) => i.variable)).toEqual(['ALLOW_DEV_LOGIN'])
+  })
+
+  it('reads TRUST_PROXY as a hop count', () => {
+    expect(loadConfig(VALID).TRUST_PROXY).toBeUndefined()
+    expect(loadConfig({ ...VALID, TRUST_PROXY: '1' }).TRUST_PROXY).toBe(1)
+    expect(issuesFor({ ...VALID, TRUST_PROXY: 'everything' }).map((i) => i.variable)).toEqual(['TRUST_PROXY'])
   })
 
   it('accepts an optional LICHESS_BASE_URL and rejects a non-URL', () => {

@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net'
 import type { NestExpressApplication } from '@nestjs/platform-express'
 import { loadConfig, type Config } from '@crowdchess/config'
 import { createApp, type CreateAppOptions } from '../create-app.js'
+import type { GameAdapter } from '@crowdchess/adapters-lichess'
 import type { OrchestratorOptions } from '../orchestrator/orchestrator.service.js'
 import { TEST_DATABASE_URL } from './test-db.js'
 
@@ -15,6 +16,43 @@ export function testConfig(overrides: Record<string, string | undefined> = {}): 
     REDIS_URL: process.env.REDIS_URL ?? 'redis://localhost:6379',
     JWT_SECRET: TEST_JWT_SECRET,
     ...overrides,
+  })
+}
+
+/** A configuration that passes production's checks (every required secret and setting present). */
+export function productionConfig(overrides: Record<string, string | undefined> = {}): Config {
+  return testConfig({
+    NODE_ENV: 'production',
+    ENCRYPTION_KEY: 'test-encryption-key-test-encryption-key',
+    LICHESS_BOT_TOKEN: 'lip_test_bot',
+    LICHESS_REDIRECT_URI: 'http://localhost:3000/oauth/lichess',
+    YOUTUBE_CLIENT_ID: 'test-client-id',
+    YOUTUBE_CLIENT_SECRET: 'test-client-secret',
+    YOUTUBE_REDIRECT_URI: 'http://localhost:3000/oauth/youtube',
+    GOOGLE_SIGNIN_REDIRECT_URI: 'http://localhost:3000/oauth/google',
+    ...overrides,
+  })
+}
+
+/**
+ * A Lichess adapter that never answers, for apps started with `productionConfig()`: its bot token
+ * would otherwise make the app talk to the real Lichess.
+ */
+export const idleLichessAdapter: GameAdapter = {
+  getAccount: async () => ({ id: 'idle-bot', username: 'idle-bot' }),
+  streamIncomingEvents: (signal) => idle(signal),
+  streamGame: (_gameId, signal) => idle(signal),
+  acceptChallenge: async () => {},
+  declineChallenge: async () => {},
+  submitMove: async () => {},
+  resign: async () => {},
+  abort: async () => {},
+}
+
+async function* idle<T>(signal?: AbortSignal): AsyncGenerator<T> {
+  await new Promise<void>((resolve) => {
+    if (signal?.aborted) return resolve()
+    signal?.addEventListener('abort', () => resolve(), { once: true })
   })
 }
 

@@ -7,7 +7,8 @@ import { AuditService } from '../security/audit.service.js'
 import { RedisRateLimiter } from '../security/redis-rate-limiter.js'
 import { sanitizeDisplayName } from '../security/sanitize.js'
 import { PrismaService } from '../prisma/prisma.service.js'
-import { startTestApp, testConfig, type TestApp } from './test-app.js'
+import { sessionCookieOptions } from '../auth/auth.service.js'
+import { idleLichessAdapter, productionConfig, startTestApp, testConfig, type TestApp } from './test-app.js'
 
 const redis = new Redis(process.env.REDIS_URL ?? 'redis://localhost:6379')
 const apps: TestApp[] = []
@@ -149,6 +150,23 @@ describe('request rate limiting', () => {
     expect(spy).toHaveBeenCalledWith('rate_limit.exceeded', expect.objectContaining({ policy: 'auth' }))
   })
 
+  it('behind a trusted proxy, limits each client address separately', async () => {
+    const app = await start({ config: testConfig({ TRUST_PROXY: '1' }), rateLimits: { auth: { limit: 2, windowMs: 60_000 } } })
+    const from = (ip: string) => request(app.url).post('/api/auth/logout').set('X-Forwarded-For', ip)
+    expect((await from('203.0.113.1')).status).toBe(200)
+    expect((await from('203.0.113.1')).status).toBe(200)
+    expect((await from('203.0.113.1')).status).toBe(429)
+    expect((await from('203.0.113.2')).status).toBe(200) // another client behind the same proxy
+  })
+
+  it('without TRUST_PROXY, ignores X-Forwarded-For (a client cannot pick its own bucket)', async () => {
+    const app = await start({ rateLimits: { auth: { limit: 2, windowMs: 60_000 } } })
+    const from = (ip: string) => request(app.url).post('/api/auth/logout').set('X-Forwarded-For', ip)
+    expect((await from('203.0.113.1')).status).toBe(200)
+    expect((await from('203.0.113.2')).status).toBe(200)
+    expect((await from('203.0.113.3')).status).toBe(429)
+  })
+
   it('limits each signed-in user separately from others', async () => {
     const app = await start({ rateLimits: { control: { limit: 2, windowMs: 60_000 } } })
     const a = await login(app, 'A')
@@ -158,6 +176,27 @@ describe('request rate limiting', () => {
     expect((await make(a.token)).status).toBe(201)
     expect((await make(a.token)).status).toBe(429)
     expect((await make(b.token)).status).toBe(201) // someone else's allowance is untouched
+  })
+})
+
+describe('session cookie', () => {
+  const cookieOf = (res: request.Response) => ((res.headers['set-cookie'] as unknown as string[]) ?? [])[0] ?? ''
+
+  it('is Secure in production, set and cleared with the same attributes', async () => {
+    const app = await start({ config: productionConfig(), orchestrator: { adapter: idleLichessAdapter } })
+    const cleared = cookieOf(await request(app.url).post('/api/auth/logout').expect(200))
+    expect(cleared).toMatch(/cc_session=;/)
+    expect(cleared).toMatch(/; Secure/i)
+    expect(cleared).toMatch(/HttpOnly/i)
+    expect(cleared).toMatch(/SameSite=Lax/i)
+    expect(sessionCookieOptions(productionConfig())).toMatchObject({ secure: true, httpOnly: true, sameSite: 'lax', path: '/' })
+  })
+
+  it('is not Secure in development, where the dashboard runs over plain http://localhost', async () => {
+    const app = await start()
+    const set = (await login(app)).cookie[0]
+    expect(set).toMatch(/cc_session=/)
+    expect(set).not.toMatch(/Secure/i)
   })
 })
 

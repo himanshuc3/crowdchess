@@ -27,6 +27,9 @@ export async function createApp(options: CreateAppOptions): Promise<NestExpressA
   app.useLogger(app.get(Logger))
   const origins = options.corsOrigins ?? options.config.CORS_ORIGINS?.split(',').map((o) => o.trim()).filter(Boolean) ?? ['http://localhost:3000']
   app.disable('x-powered-by')
+  // Behind nginx (or a load balancer) the socket address is the proxy's. Trusting exactly the
+  // configured number of hops makes req.ip the client's, so rate limits and audit see real callers.
+  if (options.config.TRUST_PROXY !== undefined) app.set('trust proxy', options.config.TRUST_PROXY)
   app.useBodyParser('json', { limit: '100kb' }) // every body is a few fields; refuse anything bigger
   app.use(securityHeaders(options.config.NODE_ENV === 'production'))
   app.use(cookieParser())

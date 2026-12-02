@@ -28,13 +28,22 @@ export const EnvSchema = z.object({
   ),
   REDIS_URL: urlWithProtocol(['redis:', 'rediss:'], 'redis://localhost:6379'),
 
-  // Optional until the tasks that use them (Lichess: Task 8, YouTube: Task 11, security: Task 24).
+  // Optional in development so the app can run with only some integrations set up; production
+  // requires the ones it cannot work without (see PRODUCTION_REQUIRED below).
   LICHESS_BOT_TOKEN: optionalString,
   /** Override for tests and local mock servers; defaults to https://lichess.org. */
   LICHESS_BASE_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
+  /** Where Lichess sends the browser after the streamer proves their account (a page of the web app). */
+  LICHESS_REDIRECT_URI: z.preprocess(emptyToUndefined, z.string().url().optional()),
+  /** Lichess needs no app registration: any identifier works. Defaults to "crowdchess". */
+  LICHESS_OAUTH_CLIENT_ID: optionalString,
+  /** Override for tests; defaults to https://lichess.org/oauth. */
+  LICHESS_OAUTH_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
   YOUTUBE_CLIENT_ID: optionalString,
   YOUTUBE_CLIENT_SECRET: optionalString,
   YOUTUBE_REDIRECT_URI: optionalString,
+  /** Where Google sends the browser after sign-in (a page of the web app). Same Google client as YouTube. */
+  GOOGLE_SIGNIN_REDIRECT_URI: z.preprocess(emptyToUndefined, z.string().url().optional()),
   /** Overrides for tests and local mock servers. Default to Google's endpoints. */
   YOUTUBE_API_BASE_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
   YOUTUBE_TOKEN_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
@@ -42,7 +51,32 @@ export const EnvSchema = z.object({
   /** Browser origins allowed to call the API with the session cookie (comma-separated). Defaults to http://localhost:3000. */
   CORS_ORIGINS: optionalString,
   JWT_SECRET: optionalString,
+  /** "true" enables the development sign-in. Never honoured in production. */
+  ALLOW_DEV_LOGIN: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).default('false')).transform((v) => v === 'true'),
+  /** How many reverse proxies sit in front of the API (1 behind the bundled nginx). Unset: trust none. */
+  TRUST_PROXY: z.preprocess(emptyToUndefined, z.coerce.number().int().min(0).max(10).optional()),
+}).superRefine((env, ctx) => {
+  if (env.NODE_ENV !== 'production') return
+  for (const variable of PRODUCTION_REQUIRED) {
+    if (!env[variable]) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [variable], message: 'is required in production' })
+  }
+  for (const variable of ['JWT_SECRET', 'ENCRYPTION_KEY'] as const) {
+    const value = env[variable]
+    if (value && value.length < 32) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [variable], message: 'must be at least 32 characters in production' })
+  }
 })
+
+/** Without these, production cannot sign anyone in, store tokens safely, or play. */
+const PRODUCTION_REQUIRED = [
+  'JWT_SECRET',
+  'ENCRYPTION_KEY',
+  'LICHESS_BOT_TOKEN',
+  'LICHESS_REDIRECT_URI',
+  'YOUTUBE_CLIENT_ID',
+  'YOUTUBE_CLIENT_SECRET',
+  'YOUTUBE_REDIRECT_URI',
+  'GOOGLE_SIGNIN_REDIRECT_URI',
+] as const
 
 export type Config = z.infer<typeof EnvSchema>
 

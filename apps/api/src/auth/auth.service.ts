@@ -6,6 +6,14 @@ import { signToken, verifyToken } from './token.js'
 export const SESSION_COOKIE = 'cc_session'
 export const TOKEN_TTL_SECONDS = 8 * 60 * 60
 
+/**
+ * The session cookie's attributes, the same for setting and clearing it (a browser only clears a
+ * cookie whose attributes match). In production it is `Secure`, so it never travels over plain HTTP.
+ */
+export function sessionCookieOptions(config: Pick<Config, 'NODE_ENV'>) {
+  return { httpOnly: true, sameSite: 'lax' as const, secure: config.NODE_ENV === 'production', path: '/' }
+}
+
 export interface RequestLike {
   headers: { authorization?: string; cookie?: string }
   cookies?: Record<string, string>

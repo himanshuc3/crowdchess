@@ -8,7 +8,7 @@ import {
   StopSessionResponseSchema,
 } from '@crowdchess/contracts'
 import { PrismaService } from '../prisma/prisma.service.js'
-import { startTestApp, testConfig, type TestApp } from './test-app.js'
+import { idleLichessAdapter, productionConfig, startTestApp, type TestApp } from './test-app.js'
 
 let server: TestApp
 const http = () => request(server.url)
@@ -50,7 +50,7 @@ describe('auth', () => {
   })
 
   it('does not exist in production', async () => {
-    const prod = await startTestApp({ config: testConfig({ NODE_ENV: 'production' }) })
+    const prod = await startTestApp({ config: productionConfig(), orchestrator: { adapter: idleLichessAdapter } })
     try {
       await request(prod.url).post('/api/auth/dev-login').send({ displayName: 'x' }).expect(404)
     } finally {

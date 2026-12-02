@@ -4,7 +4,7 @@ import type { Response } from 'express'
 import { PrismaService } from '../prisma/prisma.service.js'
 import { ZodValidationPipe } from '../common/zod-validation.pipe.js'
 import { AuthGuard } from './auth.guard.js'
-import { AuthService, SESSION_COOKIE, TOKEN_TTL_SECONDS } from './auth.service.js'
+import { AuthService, SESSION_COOKIE, TOKEN_TTL_SECONDS, sessionCookieOptions } from './auth.service.js'
 import { CurrentUserId } from './current-user.decorator.js'
 import { AuditService } from '../security/audit.service.js'
 import { RateLimit } from '../security/rate-limit.js'
@@ -33,13 +33,7 @@ export class AuthController {
     if (this.auth.config.NODE_ENV === 'production') throw new NotFoundException()
     const user = await this.prisma.user.create({ data: { displayName: body.displayName } })
     const token = this.auth.issueToken(user.id)
-    res.cookie(SESSION_COOKIE, token, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: false, // this route does not exist in production
-      maxAge: TOKEN_TTL_SECONDS * 1000,
-      path: '/',
-    })
+    res.cookie(SESSION_COOKIE, token, { ...sessionCookieOptions(this.auth.config), maxAge: TOKEN_TTL_SECONDS * 1000 })
     this.audit.record('auth.login', { userId: user.id, method: 'dev-login' })
     return { token, user: { id: user.id, displayName: user.displayName } }
   }
@@ -53,7 +47,7 @@ export class AuthController {
   @RateLimit('auth')
   @HttpCode(200)
   logout(@Res({ passthrough: true }) res: Response) {
-    res.clearCookie(SESSION_COOKIE, { httpOnly: true, sameSite: 'lax', path: '/' })
+    res.clearCookie(SESSION_COOKIE, sessionCookieOptions(this.auth.config))
     this.audit.record('auth.logout', {})
     return { ok: true as const }
   }

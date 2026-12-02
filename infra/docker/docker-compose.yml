@@ -71,6 +71,8 @@ services:
       JWT_SECRET: ${JWT_SECRET:-}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+      # The API sits behind the bundled nginx: one proxy hop.
+      TRUST_PROXY: ${TRUST_PROXY:-1}
       LICHESS_BOT_TOKEN: ${LICHESS_BOT_TOKEN:-}
       LICHESS_BASE_URL: ${LICHESS_BASE_URL:-}
       YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}

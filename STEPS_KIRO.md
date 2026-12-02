@@ -1230,3 +1230,43 @@ Written after Task 25 as `docs/DEV_TEST_PLAN.md`: the keys and accounts needed (
 - **L2 real chat**: audience rounds, the three modes (T-10…T-23), outages and restart recovery (T-30…T-36), security spot checks (T-40…T-45).
 
 Plus SQL snippets to watch transitions, the move outbox and proposals, a symptom → cause troubleshooting table, cleanup, and an honest list of what only mocks have exercised so far.
+
+---
+
+# Hardening plan: real sign-in, Lichess verification and production readiness
+
+A second plan of 12 tasks ("H1"–"H12", so they don't collide with Tasks 1–25 above). The code is the source of truth where it differs from PLAN.md: the API is NestJS on its Express adapter, and the web app uses Tailwind v4 with neobrutalism components (not Ant Design).
+
+## Task H1: Configuration hardening, proxy and secure cookie
+### Steps
+- `packages/config/src/env.ts`:
+  - New variables: `ALLOW_DEV_LOGIN` (`true`/`false`, parsed to a boolean, default false), `TRUST_PROXY` (proxy hop count 0–10), `GOOGLE_SIGNIN_REDIRECT_URI`, `LICHESS_REDIRECT_URI`, `LICHESS_OAUTH_CLIENT_ID`, `LICHESS_OAUTH_URL`.
+  - A `superRefine` that runs only in production. It requires `JWT_SECRET`, `ENCRYPTION_KEY`, `LICHESS_BOT_TOKEN`, `LICHESS_REDIRECT_URI`, `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REDIRECT_URI` and `GOOGLE_SIGNIN_REDIRECT_URI`, and needs both secrets to be 32+ characters. Messages name variables, never values.
+- `apps/api/src/create-app.ts`: `app.set('trust proxy', TRUST_PROXY)` on the `NestExpressApplication` when set, before any middleware.
+- `apps/api/src/auth/auth.service.ts`: `sessionCookieOptions(config)` (HttpOnly, SameSite=Lax, path `/`, `Secure` in production). `auth.controller.ts` uses it for setting and clearing the cookie, replacing the hardcoded `secure: false`.
+- `infra/docker/nginx.conf.template`: `/ws` now forwards `X-Forwarded-For` and `X-Forwarded-Proto`, like `/api/` does.
+- `infra/docker/docker-compose.yml`: `TRUST_PROXY: ${TRUST_PROXY:-1}` for the API.
+- `.env.example`: documents `TRUST_PROXY` and the production-required list.
+- Tests:
+  - `apps/api/src/__tests__/test-app.ts`: `productionConfig()`, a config that passes the production checks, and `idleLichessAdapter`, so production-config apps never contact the real Lichess.
+### Commands
+```
+pnpm --filter @crowdchess/config test
+cd apps/api && pnpm build && pnpm vitest run src/__tests__/security.test.ts src/__tests__/rest.test.ts src/__tests__/auth-guard.test.ts
+env -i PATH="$PATH" HOME="$HOME" NODE_ENV=production DATABASE_URL=… REDIS_URL=… node --import @swc-node/register/esm-register src/main.ts   # demo
+docker compose up -d --build && docker compose ps
+pnpm turbo build test
+```
+### Verified
+- **Config unit tests (17):** production with nothing set names all 8 missing variables at once. Short secrets are rejected without being echoed. Development and test need none of them. `ALLOW_DEV_LOGIN` and `TRUST_PROXY` parse and reject bad values.
+- **Integration tests:**
+  - With `TRUST_PROXY=1`, two `X-Forwarded-For` addresses get separate rate-limit buckets.
+  - Without it the header is ignored, so a client can't choose its own bucket.
+  - The production cookie is `Secure; HttpOnly; SameSite=Lax`, and the development cookie is not `Secure`.
+- **Demo:** a production start without secrets exits with code 1, listing every missing variable and no values.
+- **Docker:** all four services are healthy, `/api/health` responds through nginx, and the API container has `TRUST_PROXY=1`.
+- **Full run:** `pnpm turbo build test` passes 22/22 tasks, with 182 API tests.
+### Learnings
+- The old config test "coerces NODE_ENV" assumed production starts with no secrets. That is exactly what changed, so it now uses `test`.
+- An app started with a production config has a bot token and would stream from the real lichess.org during tests. `idleLichessAdapter` stops that.
+- **Deviation from the plan:** production also requires `LICHESS_BOT_TOKEN` and `LICHESS_REDIRECT_URI`. Without the token no game can be played. Without the redirect URI, Lichess verification (required for every session) can't run.
