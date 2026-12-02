@@ -251,18 +251,60 @@ export class GameLoop {
 
   // ─── Incoming events (challenges, game starts) ───
 
+  /**
+   * Picks up what a previous process left running. Chat is followed only in memory, so it has to be
+   * attached again here, before the game is followed: otherwise the first rounds would see no
+   * audience and the bot would play its own moves. A session whose chat cannot be reattached is
+   * paused with the reason (the streamer resumes once YouTube works). Sessions that were still
+   * connecting to YouTube carry on with that step.
+   */
   private async recover(): Promise<void> {
-    const games = await this.deps.prisma.game.findMany({
+    const { prisma, logger } = this.deps
+    const games = await prisma.game.findMany({
       where: {
         status: 'ACTIVE',
         platformGameId: { not: null },
         session: { status: { in: ['GAME_READY', 'STREAMER_TURN', 'AUDIENCE_TURN', 'MOVE_SUBMITTING', 'PAUSED'] } },
       },
+      include: { session: { select: { status: true, youtubeBroadcastId: true } } },
     })
-    for (const game of games) {
-      this.deps.logger.log(`Resuming game ${game.platformGameId} for session ${game.sessionId}`)
-      this.startRun(game.sessionId, game.platformGameId!)
+    const waiting = await prisma.session.findMany({
+      where: { status: 'WAITING_FOR_LICHESS_CHALLENGE', youtubeBroadcastId: { not: null } },
+      select: { id: true, status: true, youtubeBroadcastId: true },
+    })
+    const connecting = await prisma.session.findMany({ where: { status: 'CONNECTING_YOUTUBE' }, select: { id: true } })
+
+    await Promise.all([
+      ...games.map(async (game) => {
+        await this.reattachChat(game.sessionId, game.session)
+        logger.log(`Resuming game ${game.platformGameId} for session ${game.sessionId}`)
+        this.startRun(game.sessionId, game.platformGameId!)
+      }),
+      ...waiting.map((session) => this.reattachChat(session.id, session)),
+      ...connecting.map(({ id }) =>
+        this.onSessionStarted(id).catch((err: Error) => logger.error(`Session ${id}: could not finish connecting to YouTube: ${err.message}`)),
+      ),
+    ])
+  }
+
+  /** After a restart: follows the session's chat again, or pauses the session if that is not possible. */
+  private async reattachChat(sessionId: string, session: { status: string; youtubeBroadcastId: string | null }): Promise<void> {
+    const { ingestion, logger } = this.deps
+    if (!ingestion || !session.youtubeBroadcastId || session.status === 'PAUSED' || ingestion.isActive(sessionId)) return
+    let attached: { ok: true } | { ok: false; reason: string }
+    try {
+      attached = await ingestion.start(sessionId)
+    } catch (err) {
+      attached = { ok: false, reason: (err as Error).message }
     }
+    if (attached.ok) {
+      logger.log(`Session ${sessionId}: following the YouTube chat again after a restart`)
+      return
+    }
+    logger.warn(`Session ${sessionId}: could not reattach the YouTube chat after a restart: ${attached.reason}`)
+    await this.apply(sessionId, { type: 'PAUSE' }, `could not reattach the YouTube chat after a restart: ${attached.reason}. Fix the connection, then resume.`).catch(
+      (err: Error) => logger.error(`Session ${sessionId}: ${err.message}`),
+    )
   }
 
   private async incomingLoop(signal: AbortSignal): Promise<void> {

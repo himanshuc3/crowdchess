@@ -362,6 +362,91 @@ describe('ingestion lifecycle', () => {
   })
 })
 
+describe('restart recovery', () => {
+  /** Simulates the process dying: our records stay as they were, the chat is no longer followed. */
+  async function crash(app: TestApp) {
+    await app.close()
+    apps = apps.filter((a) => a !== app)
+  }
+
+  it('follows the chat again after a restart mid-game, so the audience still decides the move', async () => {
+    const first = await startApp()
+    const s = await signIn(first)
+    const sessionId = await createSession(s, { settings: { roundDurationSeconds: 2 } })
+    await request(first.url).post(`/api/sessions/${sessionId}/start`).set(s.auth).expect(200)
+    await waitForStatus(s, sessionId, 'WAITING_FOR_LICHESS_CHALLENGE')
+    await vi.waitFor(() => expect(lichess.connections.get('/api/stream/event')).toBeGreaterThan(0))
+    lichess.sendChallenge('game1')
+    await waitForStatus(s, sessionId, 'STREAMER_TURN')
+    await crash(first)
+
+    const second = await startApp()
+    const t = { ...s, app: second }
+    await vi.waitFor(() => expect(second.app.get(ChatIngestionService).isActive(sessionId)).toBe(true), { timeout: 3000 })
+    lichess.playStreamerMove('game1', 'e2e4')
+    await waitForStatus(t, sessionId, 'AUDIENCE_TURN')
+    const game = await prisma(t).game.findFirstOrThrow({ where: { sessionId } })
+    const round = await vi.waitFor(() => prisma(t).round.findFirstOrThrow({ where: { gameId: game.id, status: 'OPEN' } }), { timeout: 3000 })
+    // A real voting window, not the one-second stand-in used when nobody is watching.
+    expect(round.closesAt!.getTime() - round.opensAt.getTime()).toBeGreaterThanOrEqual(1900)
+    say('Nf6', 'UCalice')
+    // The audience's move is played, not the bot's own fallback (e5).
+    await vi.waitFor(() => expect(lichess.botMoves).toEqual(['game1:g8f6']), { timeout: 5000 })
+  })
+
+  it('pauses with the reason when the chat cannot be reattached after a restart', async () => {
+    const first = await startApp()
+    const s = await signIn(first)
+    const sessionId = await createSession(s)
+    await request(first.url).post(`/api/sessions/${sessionId}/start`).set(s.auth).expect(200)
+    await waitForStatus(s, sessionId, 'WAITING_FOR_LICHESS_CHALLENGE')
+    await vi.waitFor(() => expect(lichess.connections.get('/api/stream/event')).toBeGreaterThan(0))
+    lichess.sendChallenge('game1')
+    await waitForStatus(s, sessionId, 'STREAMER_TURN')
+    await crash(first)
+
+    youtube.failNext(100, 503, { path: /liveBroadcasts/ })
+    const second = await startApp()
+    const t = { ...s, app: second }
+    await waitForStatus(t, sessionId, 'PAUSED')
+    const pause = await prisma(t).sessionTransition.findFirstOrThrow({ where: { sessionId, event: 'PAUSE' } })
+    expect(pause.reason).toMatch(/could not reattach the YouTube chat after a restart/)
+    // The bot does not play alone while paused.
+    lichess.playStreamerMove('game1', 'e2e4')
+    await new Promise((r) => setTimeout(r, 300))
+    expect(lichess.botMoves).toEqual([])
+  })
+
+  it('follows the chat again for a session still waiting for the challenge', async () => {
+    const first = await startApp()
+    const s = await signIn(first)
+    const sessionId = await createSession(s)
+    await request(first.url).post(`/api/sessions/${sessionId}/start`).set(s.auth).expect(200)
+    await waitForStatus(s, sessionId, 'WAITING_FOR_LICHESS_CHALLENGE')
+    await crash(first)
+
+    const second = await startApp()
+    await vi.waitFor(() => expect(second.app.get(ChatIngestionService).isActive(sessionId)).toBe(true), { timeout: 3000 })
+  })
+
+  it('finishes connecting to YouTube for a session the old process left half way', async () => {
+    const first = await startApp()
+    const s = await signIn(first)
+    const sessionId = await createSession(s)
+    await crash(first)
+    // The old process had started the session but died before attaching the chat.
+    const db = new PrismaService(testConfig())
+    await db.$connect()
+    await db.session.update({ where: { id: sessionId }, data: { status: 'CONNECTING_YOUTUBE', startedAt: new Date() } })
+    await db.$disconnect()
+
+    const second = await startApp()
+    const t = { ...s, app: second }
+    await waitForStatus(t, sessionId, 'WAITING_FOR_LICHESS_CHALLENGE')
+    expect(second.app.get(ChatIngestionService).isActive(sessionId)).toBe(true)
+  })
+})
+
 describe('starting a session with YouTube', () => {
   it('fails the session with a clear reason when no YouTube channel is connected', async () => {
     const s = await signIn(await startApp(), false)

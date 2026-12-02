@@ -1304,3 +1304,31 @@ docker compose up -d --build   # then a node ws client against ws://127.0.0.1:30
 - **Docker, through nginx:** evil origin → `closed 4403`, `http://localhost:3000` → accepted, no Origin → accepted.
 ### Learnings
 - Vite's proxy `changeOrigin: true` rewrites `Host`, not `Origin`, so the browser's real origin reaches the API and the check works in development too.
+
+## Task H3: Reconnect chat after a restart
+### Steps
+- `apps/api/src/orchestrator/game-loop.ts`, `recover()`:
+  - **Sessions in a game:** reattaches the YouTube chat for every recovered session that isn't `PAUSED` and has a broadcast, before following the game, so the first reconcile sees the audience.
+  - **Sessions waiting for the challenge:** sessions in `WAITING_FOR_LICHESS_CHALLENGE` with a broadcast are reattached too. The plan didn't list them, but they had the same bug: the game would start with no chat.
+  - **Sessions still connecting:** sessions left in `CONNECTING_YOUTUBE` finish that step through `onSessionStarted`.
+  - Sessions are recovered in parallel, so one slow YouTube call doesn't hold up the others.
+- New `reattachChat()`: if the chat can't be attached, or `ingestion.start` throws, the session is paused with the reason "could not reattach the YouTube chat after a restart: …". The bot never plays alone.
+- `apps/api/src/__tests__/ingestion.test.ts`: new `restart recovery` block with 4 tests.
+### Commands
+```
+cd apps/api && pnpm build && pnpm vitest run src/__tests__/ingestion.test.ts -t "restart recovery"
+git stash push apps/api/src/orchestrator/game-loop.ts && pnpm vitest run … && git stash pop   # tests against the old code
+pnpm turbo build test
+pnpm e2e
+```
+### Verified
+- **Mid-game restart:**
+  - Chat is followed again.
+  - The next round lasts the full `roundDurationSeconds`, not the 1 s used without chat.
+  - A viewer's `Nf6` is played instead of the bot's fallback `e5`.
+- **Chat unreachable at restart:** the session pauses with the reason, and the streamer's next move gets no bot reply while paused.
+- **Waiting for the challenge:** chat is followed again.
+- **Half-way `CONNECTING_YOUTUBE`:** the session reaches `WAITING_FOR_LICHESS_CHALLENGE` with chat attached.
+- **Regression check:** against the old `recover()`, all 4 tests fail. With the fix all 4 pass.
+- **Full run:** `pnpm turbo build test` passes 22/22 (API 190). `pnpm e2e` passes 19/19.
+- **Demo:** the mid-game test is the plan's demo. Two separate app instances run against the same database and mocks, with a "crash" in between.
