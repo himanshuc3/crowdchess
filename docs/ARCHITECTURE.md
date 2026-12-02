@@ -242,8 +242,9 @@ A mode is `GameModeStrategy.select({candidates, fen, ply, roundId}) → {selecte
 
 `SessionStateService`/`GameManager`/the game loop call `EventBus.publish(event)` → validated against the
 `WSEvent` contract → Redis `PUBLISH` → **every** worker (including the publisher) receives it and
-`RealtimeGateway` forwards it to the WebSocket clients subscribed to that session. Auth: cookie or
-`?token=`; wrong token → close code `4401`. Events: `session.updated`, `round.opened`, `round.extended`,
+`RealtimeGateway` forwards it to the WebSocket clients subscribed to that session. Auth: the session
+cookie only; missing or wrong cookie → close code `4401`; an `Origin` not in `CORS_ORIGINS` → close
+code `4403`. Events: `session.updated`, `round.opened`, `round.extended`,
 `round.updated`, `round.closed`, `game.state`, `move.confirmed`, `leaderboard.updated`.
 
 ## 2.9 Frontend (`apps/web/src`)

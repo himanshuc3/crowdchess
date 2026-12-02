@@ -41,7 +41,7 @@ console.log('\nInvalid body:')
 console.log('  ', JSON.stringify(await call('POST', '/api/sessions', token, { mode: 'ANARCHY' })))
 
 console.log('\nConnecting WebSocket client')
-const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${token}`)
+const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { Cookie: `cc_session=${token}` } })
 const received = new Promise<unknown>((resolve) => {
   ws.on('message', (data) => {
     const msg = JSON.parse(data.toString())

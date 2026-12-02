@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FakeSocket, SESSION_ID, sessionUpdated } from '../test/fakes'
-import { ReconnectingSocket, WS_CLOSE_UNAUTHORIZED, type ConnectionState } from './socket'
+import { ReconnectingSocket, WS_CLOSE_FORBIDDEN_ORIGIN, WS_CLOSE_UNAUTHORIZED, type ConnectionState } from './socket'
 
 type Received = Parameters<ConstructorParameters<typeof ReconnectingSocket>[0]['onEvent']>[0]
 
@@ -174,6 +174,17 @@ describe('giving up', () => {
     expect(FakeSocket.instances).toHaveLength(1)
     expect(socket.state).toBe('unauthorized')
     expect(states.at(-1)).toBe('unauthorized')
+  })
+
+  it('does not retry when the server refuses the page’s origin (4403), and reports why', () => {
+    const { socket, states, rejections } = make()
+    socket.start()
+    FakeSocket.last.drop(WS_CLOSE_FORBIDDEN_ORIGIN)
+    vi.advanceTimersByTime(60_000)
+    expect(FakeSocket.instances).toHaveLength(1)
+    expect(socket.state).toBe('rejected')
+    expect(states.at(-1)).toBe('rejected')
+    expect(rejections).toEqual([expect.stringMatching(/does not accept live updates from this address/)])
   })
 
   it('does not retry when the server refuses the subscription, and reports why', () => {

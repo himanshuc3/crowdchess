@@ -9,7 +9,7 @@ export type ConnectionState =
   | 'reconnecting'
   /** The server refused our credentials (close code 4401). Retrying cannot help. */
   | 'unauthorized'
-  /** The server refused the subscription (not our session, or it does not exist). */
+  /** The server refused the subscription (not our session, or it does not exist) or the page's origin (4403). */
   | 'rejected'
   /** Stopped on purpose. */
   | 'closed'
@@ -25,6 +25,8 @@ export interface SocketLike {
 }
 
 export const WS_CLOSE_UNAUTHORIZED = 4401
+/** The server refused the page's origin (it is not one of the dashboard's addresses). Retrying cannot help. */
+export const WS_CLOSE_FORBIDDEN_ORIGIN = 4403
 
 export interface ReconnectingSocketOptions {
   url: string
@@ -108,6 +110,10 @@ export class ReconnectingSocket {
       this.socket = null
       if (this.stopped) return
       if (ev.code === WS_CLOSE_UNAUTHORIZED) return this.finish('unauthorized')
+      if (ev.code === WS_CLOSE_FORBIDDEN_ORIGIN) {
+        this.options.onRejected?.('The server does not accept live updates from this address. Open the dashboard from its usual address.')
+        return this.finish('rejected')
+      }
       if (this.terminal) return this.finish(this.terminal)
       this.scheduleReconnect()
     }

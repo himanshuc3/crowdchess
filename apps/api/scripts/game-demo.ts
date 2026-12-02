@@ -41,7 +41,7 @@ const { session } = await call('POST', '/api/sessions', token, {
 const status = async () => (await call('GET', `/api/sessions/${session.id}`, token)).session.status as string
 
 // Dashboard WebSocket: print what a dashboard would receive.
-const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${token}`)
+const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { Cookie: `cc_session=${token}` } })
 ws.on('message', (data) => {
   const m = JSON.parse(data.toString())
   if (m.type === 'session.updated') console.log(`  ws <- session.updated   ${m.status}`)

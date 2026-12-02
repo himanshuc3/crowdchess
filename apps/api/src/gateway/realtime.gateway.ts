@@ -1,5 +1,5 @@
 import type { IncomingMessage } from 'node:http'
-import { Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common'
+import { Inject, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common'
 import {
   ConnectedSocket,
   MessageBody,
@@ -13,11 +13,15 @@ import type { WebSocket } from 'ws'
 import { AuthService, parseCookie, SESSION_COOKIE } from '../auth/auth.service.js'
 import { EventBus } from '../events/event-bus.service.js'
 import { PrismaService } from '../prisma/prisma.service.js'
+import { AuditService } from '../security/audit.service.js'
+import { ALLOWED_ORIGINS, normalizeOrigin } from '../security/origins.js'
 
 const SubscribeSchema = z.object({ sessionId: z.string().uuid() })
 
 /** WebSocket close codes (4000-4999 are application defined). */
 export const WS_CLOSE_UNAUTHORIZED = 4401
+/** The page that opened the socket is not one of ours. */
+export const WS_CLOSE_FORBIDDEN_ORIGIN = 4403
 
 interface ClientState {
   userId: string
@@ -27,9 +31,14 @@ interface ClientState {
 /**
  * Dashboard WebSocket at `/ws`.
  *
- * A client authenticates when it connects (session cookie, or `?token=`), then sends
- * `{"event":"subscribe","data":{"sessionId":"..."}}` for each session it owns. Events from the
- * event bus are forwarded only to clients subscribed to that event's session.
+ * A client authenticates when it connects, with the session cookie only (a token in the URL would
+ * end up in proxy and access logs), then sends `{"event":"subscribe","data":{"sessionId":"..."}}`
+ * for each session it owns. Events from the event bus are forwarded only to clients subscribed to
+ * that event's session.
+ *
+ * Browsers attach the cookie to a WebSocket opened by any page, and WebSockets are not covered by
+ * CORS, so an upgrade whose `Origin` is not one of ours is refused (cross-site WebSocket hijacking).
+ * A request with no `Origin` did not come from a browser page and has no ambient cookie to abuse.
  */
 @WebSocketGateway({ path: '/ws' })
 export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect, OnModuleInit, OnModuleDestroy {
@@ -37,11 +46,17 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   private readonly clients = new Map<WebSocket, ClientState>()
   private off?: () => void
 
+  private readonly origins: Set<string>
+
   constructor(
     private readonly auth: AuthService,
     private readonly bus: EventBus,
     private readonly prisma: PrismaService,
-  ) {}
+    private readonly audit: AuditService,
+    @Inject(ALLOWED_ORIGINS) origins: string[],
+  ) {
+    this.origins = new Set(origins)
+  }
 
   onModuleInit(): void {
     this.off = this.bus.subscribe((event) => {
@@ -57,9 +72,13 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   handleConnection(client: WebSocket, request: IncomingMessage): void {
-    const url = new URL(request.url ?? '/', 'http://localhost')
-    const token = url.searchParams.get('token') ?? parseCookie(request.headers.cookie, SESSION_COOKIE)
-    const userId = this.auth.verify(token)
+    const origin = request.headers.origin
+    if (origin && !this.origins.has(normalizeOrigin(origin))) {
+      this.audit.record('ws.origin_blocked', { origin })
+      client.close(WS_CLOSE_FORBIDDEN_ORIGIN, 'origin not allowed')
+      return
+    }
+    const userId = this.auth.verify(parseCookie(request.headers.cookie, SESSION_COOKIE))
     if (!userId) {
       client.close(WS_CLOSE_UNAUTHORIZED, 'unauthorized')
       return

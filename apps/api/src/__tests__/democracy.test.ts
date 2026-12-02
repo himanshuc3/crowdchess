@@ -102,7 +102,7 @@ async function reachAudienceRound(s: Streamer, sessionId: string) {
 
 function listen(s: Streamer, sessionId: string) {
   const events: WSEvent[] = []
-  const ws = new WebSocket(`${s.app.wsUrl}?token=${s.token}`)
+  const ws = new WebSocket(s.app.wsUrl, { headers: { Cookie: `cc_session=${s.token}` } })
   sockets.push(ws)
   ws.on('message', (data) => {
     const m = JSON.parse(data.toString())

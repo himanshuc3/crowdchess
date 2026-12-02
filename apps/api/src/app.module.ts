@@ -18,6 +18,7 @@ import { PrismaModule } from './prisma/prisma.module.js'
 import { RedisModule } from './redis/redis.module.js'
 import { RATE_LIMIT_POLICIES, RATE_LIMIT_PREFIX, type PolicyName, type RateLimitPolicy } from './security/rate-limit.js'
 import { SecurityModule } from './security/security.module.js'
+import { ALLOWED_ORIGINS, allowedOrigins } from './security/origins.js'
 import { SessionsModule } from './sessions/sessions.module.js'
 import { YoutubeModule } from './youtube/youtube.module.js'
 
@@ -33,6 +34,8 @@ export interface AppModuleOptions {
   rateLimits?: Partial<Record<PolicyName, RateLimitPolicy>>
   /** Redis key prefix for the limiters; tests give each app its own so they never share counters. */
   rateLimitPrefix?: string
+  /** Browser origins allowed to use the session cookie; replaces CORS_ORIGINS. */
+  corsOrigins?: string[]
 }
 
 function pinoOptions(options: AppModuleOptions): Params['pinoHttp'] {
@@ -77,9 +80,10 @@ export class AppModule {
         { provide: RATE_LIMIT_POLICIES, useValue: options.rateLimits ?? {} },
         { provide: RATE_LIMIT_PREFIX, useValue: options.rateLimitPrefix },
         { provide: EVENT_CHANNEL, useValue: options.eventChannel ?? DEFAULT_EVENT_CHANNEL },
+        { provide: ALLOWED_ORIGINS, useValue: allowedOrigins(options.config, options.corsOrigins) },
         { provide: APP_FILTER, useClass: DomainExceptionFilter },
       ],
-      exports: [APP_CONFIG, EVENT_CHANNEL, ORCHESTRATOR_OPTIONS, RATE_LIMIT_POLICIES, RATE_LIMIT_PREFIX],
+      exports: [APP_CONFIG, EVENT_CHANNEL, ORCHESTRATOR_OPTIONS, RATE_LIMIT_POLICIES, RATE_LIMIT_PREFIX, ALLOWED_ORIGINS],
       global: true,
     }
   }

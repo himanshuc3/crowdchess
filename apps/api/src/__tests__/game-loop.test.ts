@@ -67,7 +67,7 @@ async function startGame(app: TestApp, token: string, sessionId: string, gameId 
 
 function listen(app: TestApp, token: string, sessionId: string) {
   const events: WSEvent[] = []
-  const ws = new WebSocket(`${app.wsUrl}?token=${token}`)
+  const ws = new WebSocket(app.wsUrl, { headers: { Cookie: `cc_session=${token}` } })
   sockets.push(ws)
   ws.on('message', (data) => {
     const msg = JSON.parse(data.toString())

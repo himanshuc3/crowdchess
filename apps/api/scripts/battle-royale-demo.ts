@@ -53,7 +53,7 @@ const { session } = await call('POST', '/api/sessions', token, {
 const status = async () => (await call('GET', `/api/sessions/${session.id}`, token)).session.status as string
 const roundOpen = async () => (await call('GET', `/api/sessions/${session.id}`, token)).round?.status === 'OPEN'
 
-const ws = new WebSocket(`ws://127.0.0.1:${base.split(':').pop()}/ws?token=${token}`)
+const ws = new WebSocket(`ws://127.0.0.1:${base.split(':').pop()}/ws`, { headers: { Cookie: `cc_session=${token}` } })
 ws.on('message', (data) => {
   const m = JSON.parse(data.toString())
   if (m.type === 'leaderboard.updated') {

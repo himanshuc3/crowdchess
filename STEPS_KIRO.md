@@ -1270,3 +1270,37 @@ pnpm turbo build test
 - The old config test "coerces NODE_ENV" assumed production starts with no secrets. That is exactly what changed, so it now uses `test`.
 - An app started with a production config has a bot token and would stream from the real lichess.org during tests. `idleLichessAdapter` stops that.
 - **Deviation from the plan:** production also requires `LICHESS_BOT_TOKEN` and `LICHESS_REDIRECT_URI`. Without the token no game can be played. Without the redirect URI, Lichess verification (required for every session) can't run.
+
+## Task H2: WebSocket hardening
+### Steps
+- `apps/api/src/security/origins.ts` (new):
+  - `allowedOrigins(config, override?)` builds the single list of allowed browser origins. It reads `CORS_ORIGINS`, the `corsOrigins` override or the default `http://localhost:3000`, and strips trailing slashes.
+  - The list is provided as `ALLOWED_ORIGINS` by `AppModule.forRoot`. `create-app.ts` reads it for CORS and the CSRF check, so CORS, CSRF and the WebSocket all use the same list.
+- `apps/api/src/gateway/realtime.gateway.ts`:
+  - Authenticates with the session cookie only; `?token=` is gone.
+  - An upgrade whose `Origin` isn't allowed is closed with the new code `4403` (`WS_CLOSE_FORBIDDEN_ORIGIN`) and audited as `ws.origin_blocked`.
+  - A request with no `Origin` is accepted: it isn't a browser page, so it has no ambient cookie to abuse.
+- `apps/web/src/api/socket.ts`: `4403` is a final `rejected` state with a reason the dashboard shows. It doesn't retry.
+- Every test and demo script that used `?token=` now sends the `Cookie` header: `websocket`, `battle-royale`, `chaos`, `democracy`, `game-loop` and `ingestion` tests, plus `demo`, `game-demo`, `ingestion-demo` and `battle-royale-demo` scripts.
+- `docs/ARCHITECTURE.md` updated.
+### Commands
+```
+cd apps/api && pnpm build && pnpm vitest run src/__tests__/websocket.test.ts src/__tests__/security.test.ts
+cd apps/web && pnpm vitest run src/api/socket.test.ts && pnpm exec tsc --noEmit -p .
+pnpm turbo build test
+pnpm e2e
+docker compose up -d --build   # then a node ws client against ws://127.0.0.1:3000/ws with a dev-login cookie
+```
+### Verified
+- **API WebSocket tests (14):**
+  - A bad cookie gets 4401.
+  - A token in the query string alone gets 4401.
+  - `Origin: https://evil.example` with a valid cookie gets 4403, and the event is audited.
+  - The dashboard's origin is accepted, including when the config entry has a trailing slash.
+  - A connection with no Origin is accepted.
+  - The existing subscription and multi-worker tests still pass.
+- **Web:** the socket test shows 4403 → `rejected` with no retry and the reason reported.
+- **Full run:** `pnpm turbo build test` passes 22/22 (API 186, web 318). `pnpm e2e` passes 19/19, so the live dashboard works through the Vite proxy with the Origin check active.
+- **Docker, through nginx:** evil origin → `closed 4403`, `http://localhost:3000` → accepted, no Origin → accepted.
+### Learnings
+- Vite's proxy `changeOrigin: true` rewrites `Host`, not `Origin`, so the browser's real origin reaches the API and the check works in development too.

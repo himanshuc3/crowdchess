@@ -7,6 +7,7 @@ import { Logger } from 'nestjs-pino'
 import { AppModule, type AppModuleOptions } from './app.module.js'
 import { AuditService } from './security/audit.service.js'
 import { csrfProtection, securityHeaders } from './security/http-security.js'
+import { ALLOWED_ORIGINS } from './security/origins.js'
 import type { OrchestratorOptions } from './orchestrator/orchestrator.service.js'
 
 export interface CreateAppOptions {
@@ -25,7 +26,7 @@ export interface CreateAppOptions {
 export async function createApp(options: CreateAppOptions): Promise<NestExpressApplication> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule.forRoot(options), { bufferLogs: true })
   app.useLogger(app.get(Logger))
-  const origins = options.corsOrigins ?? options.config.CORS_ORIGINS?.split(',').map((o) => o.trim()).filter(Boolean) ?? ['http://localhost:3000']
+  const origins = app.get<string[]>(ALLOWED_ORIGINS)
   app.disable('x-powered-by')
   // Behind nginx (or a load balancer) the socket address is the proxy's. Trusting exactly the
   // configured number of hops makes req.ip the client's, so rate limits and audit see real callers.
