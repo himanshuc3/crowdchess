@@ -249,6 +249,26 @@ describe('untrusted chat', () => {
     await vi.waitFor(async () => expect(await prisma(s).moveCandidate.count({ where: { roundId: round.id, viewerId: 'UCalice' } })).toBe(1), { timeout: 3000 })
   })
 
+  it('a flood over the chat’s limit costs no database lookups', async () => {
+    const s = await signIn(await startApp({ sessionLimit: { limit: 3, windowMs: 60_000 }, rateLimitPrefix: `test:rl:chat:${randomUUID()}:` }))
+    const sessionId = await createSession(s, { settings: { roundDurationSeconds: 5 } })
+    const round = await reachAudienceRound(s, sessionId)
+    const audit = vi.spyOn(s.app.app.get(AuditService), 'record')
+    // The ingestion's own lookup of the open round (the game loop's queries look different).
+    const delegate = prisma(s).round
+    const findFirst = delegate.findFirst.bind(delegate) as (args: unknown) => unknown
+    // Prisma's delegate methods need their own `this`, so the spy calls through to a bound copy.
+    const lookups = vi.spyOn(delegate, 'findFirst').mockImplementation(((args: unknown) => findFirst(args)) as never)
+    const roundLookups = () => lookups.mock.calls.filter(([args]) => (args as { where?: { status?: unknown } })?.where?.status === 'OPEN').length
+    const moves = ['e5', 'Nf6', 'c5', 'd5', 'g6', 'e6', 'c6', 'd6', 'Nc6', 'a6']
+    for (let i = 0; i < 40; i++) say(moves[i % moves.length], `UCflood${i}`, `flood-${i}`)
+    await vi.waitFor(() => expect(audit).toHaveBeenCalledWith('chat.rate_limited', expect.objectContaining({ source: 'session' })), { timeout: 3000 })
+    await vi.waitFor(async () => expect(await prisma(s).moveCandidate.count({ where: { roundId: round.id } })).toBe(3), { timeout: 3000 })
+    await new Promise((r) => setTimeout(r, 200)) // let the rest of the flood be read
+    // Three messages got past the limit; the open round was looked up once and then remembered.
+    expect(roundLookups()).toBeLessThanOrEqual(1)
+  })
+
   it('stores a viewer’s display name without control, invisible or direction-override characters', async () => {
     const s = await signIn(await startApp())
     const sessionId = await createSession(s, { settings: { roundDurationSeconds: 5 } })

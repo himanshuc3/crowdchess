@@ -7,7 +7,7 @@ import {
   type ChatStreamOptions,
   type YoutubeClient,
 } from '@crowdchess/adapters-youtube'
-import type { RoundUpdatedEvent } from '@crowdchess/contracts'
+import type { RoundUpdatedEvent, WSEvent } from '@crowdchess/contracts'
 import { CandidatePipeline, ChatCommandParser } from '@crowdchess/game-core'
 import { ORCHESTRATOR_OPTIONS } from '../config/config.js'
 import { EventBus } from '../events/event-bus.service.js'
@@ -44,6 +44,12 @@ interface Run {
   pipeline: CandidatePipeline
   /** The round the parser's rate-limit history belongs to. */
   roundId?: string
+  /**
+   * The open round and its position, remembered so a busy chat costs no lookups. Forgotten when a
+   * round or the position changes (dashboard events) or when the pipeline says the round is over;
+   * the pipeline re-checks inside its lock, so a stale entry can only cause a rejection.
+   */
+  openRound?: { id: string; fen: string }
   dirtyRoundId?: string
   publishTimer?: ReturnType<typeof setTimeout>
 }
@@ -83,7 +89,10 @@ export class ChatIngestionService implements ChatIngestionPort, OnModuleDestroy 
     // Per viewer: well above what the parser lets through in a round, so honest viewers never meet it.
     this.limits = { viewer: o.viewerLimit ?? { limit: 20, windowMs: 10_000 }, session: o.sessionLimit ?? { limit: 300, windowMs: 1_000 } }
     this.options = { maxRestarts: 8, restartBackoffMs: 2_000, publishIntervalMs: 250, ...o }
+    this.offEvents = this.bus.subscribe((event) => this.onEvent(event))
   }
+
+  private readonly offEvents: () => void
 
   onGaveUp(handler: (sessionId: string, info: { reason: string; ended: boolean }) => void): void {
     this.gaveUp.push(handler)
@@ -143,6 +152,7 @@ export class ChatIngestionService implements ChatIngestionPort, OnModuleDestroy 
   }
 
   onModuleDestroy(): void {
+    this.offEvents()
     for (const id of [...this.runs.keys()]) this.stop(id)
   }
 
@@ -184,21 +194,17 @@ export class ChatIngestionService implements ChatIngestionPort, OnModuleDestroy 
   }
 
   private async handle(run: Run, message: ChatMessage): Promise<void> {
+    // Chat is untrusted input. Flood limits come first, so junk costs no database work at all.
+    if (!(await this.withinLimits(run.sessionId, message.authorChannelId))) return
+
     // Only look at chat while a round is open.
-    const game = await this.prisma.game.findFirst({
-      where: { sessionId: run.sessionId, status: 'ACTIVE' },
-      orderBy: { createdAt: 'desc' },
-    })
-    const round = game ? await this.prisma.round.findFirst({ where: { gameId: game.id, status: 'OPEN' } }) : null
-    if (!game || !round) return
+    const round = await this.openRound(run)
+    if (!round) return
 
     if (run.roundId !== round.id) {
       run.roundId = round.id
       run.parser.resetRateLimits() // each round is a fresh allowance
     }
-
-    // Chat is untrusted input. Flood limits come first, so junk costs as little as possible.
-    if (!(await this.withinLimits(run.sessionId, message.authorChannelId))) return
 
     const parsed = run.parser.parse(
       {
@@ -208,12 +214,34 @@ export class ChatIngestionService implements ChatIngestionPort, OnModuleDestroy 
         text: message.text,
         publishedAt: message.publishedAt,
       },
-      { fen: game.currentFen },
+      { fen: round.fen },
     )
     if (!parsed.ok) return // chatter, or an attempt that failed; nothing to store
 
     const outcome = await run.pipeline.processSubmission(parsed, round.id)
     if (outcome.result === 'ACCEPTED') this.markDirty(run, round.id)
+    // The pipeline checked inside its lock: if the round is over, stop using the remembered one.
+    else if ((outcome.result === 'REJECTED_ROUND_CLOSED' || outcome.result === 'REJECTED_STALE') && run.openRound?.id === round.id) run.openRound = undefined
+  }
+
+  /** The session's open round with its position: remembered, or looked up (two queries) when not known. */
+  private async openRound(run: Run): Promise<{ id: string; fen: string } | null> {
+    if (run.openRound) return run.openRound
+    const game = await this.prisma.game.findFirst({
+      where: { sessionId: run.sessionId, status: 'ACTIVE' },
+      orderBy: { createdAt: 'desc' },
+    })
+    const round = game ? await this.prisma.round.findFirst({ where: { gameId: game.id, status: 'OPEN' }, select: { id: true } }) : null
+    if (!game || !round) return null
+    run.openRound = { id: round.id, fen: game.currentFen }
+    return run.openRound
+  }
+
+  /** Round and position changes make the remembered round out of date. */
+  private onEvent(event: WSEvent): void {
+    if (event.type !== 'round.opened' && event.type !== 'round.closed' && event.type !== 'game.state') return
+    const run = this.runs.get(event.sessionId)
+    if (run) run.openRound = undefined
   }
 
   /** False if this message pushes the viewer, or the whole chat, over its allowance. Fails open if Redis is down. */

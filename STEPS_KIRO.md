@@ -1332,3 +1332,29 @@ pnpm e2e
 - **Regression check:** against the old `recover()`, all 4 tests fail. With the fix all 4 pass.
 - **Full run:** `pnpm turbo build test` passes 22/22 (API 190). `pnpm e2e` passes 19/19.
 - **Demo:** the mid-game test is the plan's demo. Two separate app instances run against the same database and mocks, with a "crash" in between.
+
+## Task H4: Flood limits before database work
+### Steps
+- `apps/api/src/ingestion/chat-ingestion.service.ts`:
+  - `handle()` now runs the Redis flood limits (`withinLimits`) first. Before, it did two database lookups (game, then open round) for every chat line, ahead of the limits.
+  - The open round and its position are remembered per run (`run.openRound`) and looked up only when unknown.
+  - The remembered round is forgotten when:
+    - a `round.opened`, `round.closed` or `game.state` event arrives for the session (the service subscribes to the `EventBus`);
+    - the pipeline answers `REJECTED_ROUND_CLOSED` or `REJECTED_STALE`.
+  - The pipeline re-checks round status, ply and legality inside its advisory lock, so a stale entry can only cause one rejection, never a wrong candidate.
+- `apps/api/src/__tests__/ingestion.test.ts`: new test "a flood over the chat's limit costs no database lookups". It sends 40 messages from 40 viewers with a session limit of 3. Three candidates are stored, and the open round is looked up at most once.
+### Commands
+```
+cd apps/api && pnpm build && pnpm vitest run src/__tests__/ingestion.test.ts
+git stash push apps/api/src/ingestion/chat-ingestion.service.ts && pnpm vitest run … -t "costs no database" && git stash pop   # against the old code
+pnpm turbo build test
+pnpm e2e
+```
+### Verified
+- **New test:** with the fix it passes, with at most 1 round lookup. Against the old code it fails with "expected 40 to be ≤ 1": one lookup per message, flood or not.
+- **Existing chat tests:** all ingestion tests (19) pass, including full rounds, flood per viewer, pause/resume, YouTube drops and restart recovery.
+- **Full run:** `pnpm turbo build test` passes 22/22 (API 191). `pnpm e2e` passes 19/19, including all three modes.
+### Learnings
+- `vi.spyOn(prisma.round, 'findFirst')` makes Prisma's delegate method lose its `this`, and every lookup then returns nothing. Spy through a bound copy instead.
+- The first version of the test only counted the new query's exact shape, so it also passed against the old code. Counting every `findFirst` for an OPEN round fixed that. Running each new test against the old code is how this was caught.
+- A stale cache can't drop the first message of a new round in practice. Before a round opens, the streamer's move publishes `game.state` and the previous round's `round.closed` arrives, and both clear the cache. Chat is polled at most once a second.
