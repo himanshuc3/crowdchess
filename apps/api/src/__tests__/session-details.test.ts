@@ -19,7 +19,7 @@ afterEach(async () => {
 async function start(withBot = true) {
   const app = await startTestApp({ config: testConfig(withBot ? { LICHESS_BOT_TOKEN: lichess.token, LICHESS_BASE_URL: lichess.url } : {}) })
   apps.push(app)
-  const login = await request(app.url).post('/api/auth/dev-login').send({ displayName: 'Streamer' }).expect(200)
+  const login = await request(app.url).post('/api/auth/dev-login').send({ displayName: 'Streamer', lichessUsername: 'streamer' }).expect(200)
   return { app, auth: { Authorization: `Bearer ${login.body.token}` } }
 }
 

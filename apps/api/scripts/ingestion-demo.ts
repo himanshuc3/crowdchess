@@ -51,7 +51,7 @@ async function until(what: string, check: () => boolean | Promise<boolean>) {
   throw new Error(`timed out waiting for ${what}`)
 }
 
-const { token, user } = await call('POST', '/api/auth/dev-login', undefined, { displayName: `demo-${Date.now()}` })
+const { token, user } = await call('POST', '/api/auth/dev-login', undefined, { displayName: `demo-${Date.now()}`, lichessUsername: "streamer" })
 const connect = await call('POST', '/api/youtube/connect', token)
 const connected = await call('GET', `/api/youtube/callback?code=${youtube.issueCode()}&state=${connect.state}`, token)
 console.log(`YouTube channel connected: ${connected.channelId}`)

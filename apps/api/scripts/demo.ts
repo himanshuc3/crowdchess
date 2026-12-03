@@ -30,7 +30,7 @@ console.log('  ', JSON.stringify(health))
 console.log('\nWithout a token:')
 await call('GET', '/api/sessions')
 
-const { token, user } = await call('POST', '/api/auth/dev-login', undefined, { displayName: `demo-${Date.now()}` })
+const { token, user } = await call('POST', '/api/auth/dev-login', undefined, { displayName: `demo-${Date.now()}`, lichessUsername: "streamer" })
 console.log(`\nSigned in as ${user.displayName}`)
 
 const { session } = await call('POST', '/api/sessions', token, { mode: 'DEMOCRACY', settings: { roundDurationSeconds: 25 } })

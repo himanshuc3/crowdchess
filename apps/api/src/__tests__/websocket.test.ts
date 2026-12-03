@@ -21,7 +21,7 @@ afterAll(async () => {
 })
 
 async function login(name: string) {
-  const res = await request(a.url).post('/api/auth/dev-login').send({ displayName: name }).expect(200)
+  const res = await request(a.url).post('/api/auth/dev-login').send({ displayName: name, lichessUsername: 'streamer' }).expect(200)
   return res.body.token as string
 }
 const withCookie = (token: string) => ({ Cookie: `cc_session=${token}` })

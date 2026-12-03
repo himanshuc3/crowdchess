@@ -1551,3 +1551,29 @@ pnpm turbo build test && pnpm e2e
   - Signing in is required, and the service is off without `LICHESS_REDIRECT_URI`.
 - **Demo:** through the harness, `/me` showed `lichessUsername: "Demo_Streamer"`.
 - **Full run:** `pnpm turbo build test` passes 22/22 (API 210). `pnpm e2e` passes 22/22.
+
+## Task H10: Accept challenges only from the verified account
+### Steps
+- **Sessions service** (`apps/api/src/sessions/sessions.service.ts`):
+  - `create()` returns 409 "Verify your Lichess account first…" when the user has no verified Lichess account.
+  - Otherwise it sets `settings.streamerLichessUsername` from the user. The value in the request is ignored.
+  - `control()` on START from DRAFT writes the user's current verified account into the settings again, in case the streamer verified another account after creating.
+- **Challenge matching:** `GameLoop.findSessionForChallenge` matches the challenger id exactly, case-insensitively, against the session's verified account. The fallback that gave a session with no username to anyone is gone.
+- **Test and demo sign-ins:** every integration-test sign-in helper and every demo script now uses dev-login with `lichessUsername` (`streamer`, which is the mock's default challenger; `magnus_c` in setup-demo). The Lichess-verification tests keep unverified users on purpose.
+### Commands
+```
+cd apps/api && pnpm build && pnpm vitest run
+pnpm vitest run src/__tests__/rest.test.ts src/__tests__/game-loop.test.ts -t "verified|no username|Lichess account first"
+git stash push apps/api/src/sessions/sessions.service.ts apps/api/src/orchestrator/game-loop.ts && (same) && git stash pop   # against the old code
+pnpm --filter @crowdchess/api demo:game
+```
+### Verified
+- **New tests (4):**
+  - An unverified user gets 409.
+  - A username sent by the client is replaced by the verified one.
+  - A challenge from the username the request claimed is declined, while the verified account's challenge starts the game.
+  - A legacy session with no username is no longer given to a random challenger.
+  - START uses the account verified most recently.
+- **Regression check:** all 4 fail against the old code.
+- **API (214 tests):** all pass. `demo:game` plays through to COMPLETED.
+- **E2E:** run together with H11, because the browser can't create sessions until the wizard can verify Lichess. That's why H10 was committed only after H11 passed.

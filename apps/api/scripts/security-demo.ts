@@ -54,8 +54,8 @@ for (const [m, p] of [['GET', '/api/sessions'], ['POST', '/api/sessions'], ['POS
 ok('a forged token is rejected', (await call('GET', '/api/sessions', { token: 'forged.token.value' })).status === 401)
 
 console.log('\n2. A streamer cannot touch another streamer’s session')
-const a = (await call('POST', '/api/auth/dev-login', { body: { displayName: 'A' } })).body
-const b = (await call('POST', '/api/auth/dev-login', { body: { displayName: 'B' } })).body
+const a = (await call('POST', '/api/auth/dev-login', { body: { displayName: 'A', lichessUsername: 'streamer' } })).body
+const b = (await call('POST', '/api/auth/dev-login', { body: { displayName: 'B', lichessUsername: 'streamer' } })).body
 const session = (await call('POST', '/api/sessions', { token: a.token, body: { mode: 'DEMOCRACY' } })).body.session
 for (const action of ['', '/start', '/stop']) {
   const r = await call(action ? 'POST' : 'GET', `/api/sessions/${session.id}${action}`, { token: b.token })
@@ -63,7 +63,7 @@ for (const action of ['', '/start', '/stop']) {
 }
 
 console.log('\n3. Cross-site requests riding the session cookie are refused')
-const cookieLogin = await fetch(base + '/api/auth/dev-login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ displayName: 'cookie' }) }).catch(() => null)
+const cookieLogin = await fetch(base + '/api/auth/dev-login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ displayName: 'cookie', lichessUsername: 'streamer' }) }).catch(() => null)
 const cookie = cookieLogin?.headers.getSetCookie()[0]?.split(';')[0]
 if (cookie) {
   const evil = await call('POST', '/api/sessions', { cookie, origin: 'https://evil.example', body: { mode: 'DEMOCRACY' } })

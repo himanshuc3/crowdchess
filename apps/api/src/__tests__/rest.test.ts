@@ -22,7 +22,7 @@ afterAll(async () => {
 })
 
 async function login(name = 'Streamer') {
-  const res = await http().post('/api/auth/dev-login').send({ displayName: name }).expect(200)
+  const res = await http().post('/api/auth/dev-login').send({ displayName: name, lichessUsername: 'streamer' }).expect(200)
   return { token: res.body.token as string, userId: res.body.user.id as string }
 }
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` })
@@ -129,6 +129,25 @@ describe('POST /api/sessions', () => {
     const { token } = await login()
     const res = await http().post('/api/sessions').set(bearer(token)).send({ mode: 'sekrit-value-123' }).expect(400)
     expect(JSON.stringify(res.body)).not.toContain('sekrit-value-123')
+  })
+
+  it('needs a verified Lichess account, and fills it in itself', async () => {
+    const unverified = await http().post('/api/auth/dev-login').send({ displayName: 'New streamer' }).expect(200)
+    const refused = await http().post('/api/sessions').set(bearer(unverified.body.token)).send({ mode: 'DEMOCRACY', settings: { streamerLichessUsername: 'anyone' } })
+    expect(refused.status).toBe(409)
+    expect(refused.body.message).toMatch(/Verify your Lichess account first/)
+    const { token } = await login() // verified as "streamer"
+    const session = await newSession(token, { mode: 'DEMOCRACY', settings: { streamerLichessUsername: 'someone_else' } })
+    expect(session.settings.streamerLichessUsername).toBe('streamer')
+  })
+
+  it('starts with the account verified now, if the streamer verified another one after creating', async () => {
+    const { token, userId } = await login()
+    const session = await newSession(token)
+    await server.app.get(PrismaService).user.update({ where: { id: userId }, data: { lichessUserId: 'new_account', lichessUsername: 'New_Account' } })
+    await http().post(`/api/sessions/${session.id}/start`).set(bearer(token)).expect(200)
+    const detail = await http().get(`/api/sessions/${session.id}`).set(bearer(token)).expect(200)
+    expect(detail.body.session.settings.streamerLichessUsername).toBe('New_Account')
   })
 })
 

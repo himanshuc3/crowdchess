@@ -67,7 +67,7 @@ interface Streamer {
 }
 
 async function signIn(app: TestApp, connectYoutube = true): Promise<Streamer> {
-  const res = await request(app.url).post('/api/auth/dev-login').send({ displayName: 'Streamer' }).expect(200)
+  const res = await request(app.url).post('/api/auth/dev-login').send({ displayName: 'Streamer', lichessUsername: 'streamer' }).expect(200)
   const auth = { Authorization: `Bearer ${res.body.token}` }
   if (connectYoutube) {
     const { body } = await request(app.url).post('/api/youtube/connect').set(auth).expect(200)

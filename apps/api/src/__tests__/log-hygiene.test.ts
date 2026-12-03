@@ -27,7 +27,7 @@ describe('what reaches the logs and the responses', () => {
       logStream,
     })
     try {
-      const login = await request(server.url).post('/api/auth/dev-login').send({ displayName: 'YT' }).expect(200)
+      const login = await request(server.url).post('/api/auth/dev-login').send({ displayName: 'YT', lichessUsername: 'streamer' }).expect(200)
       const auth = { Authorization: `Bearer ${login.body.token}` }
       const responses: string[] = [JSON.stringify(login.body)]
       const connect = await request(server.url).post('/api/youtube/connect').set(auth)

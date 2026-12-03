@@ -40,7 +40,7 @@ async function startApp(options: { eventChannel?: string; retryDelayMs?: number;
 }
 
 async function signIn(app: TestApp) {
-  const res = await request(app.url).post('/api/auth/dev-login').send({ displayName: 'Streamer' }).expect(200)
+  const res = await request(app.url).post('/api/auth/dev-login').send({ displayName: 'Streamer', lichessUsername: 'streamer' }).expect(200)
   return res.body.token as string
 }
 
@@ -198,6 +198,37 @@ describe('streamer vs bot', () => {
     mock.sendChallenge('real') // the right player, standard chess
     await waitForStatus(app, token, sessionId, 'STREAMER_TURN')
     expect(mock.accepted).toEqual(['real'])
+  })
+
+  it('accepts only the verified account, whatever username the request claimed', async () => {
+    const app = await startApp()
+    const token = await signIn(app) // verified as "streamer"
+    const sessionId = await createSession(app, token, { streamerLichessUsername: 'impostor' })
+    const stored = await app.app.get(PrismaService).session.findUniqueOrThrow({ where: { id: sessionId } })
+    expect((stored.settingsJson as { streamerLichessUsername?: string }).streamerLichessUsername).toBe('streamer')
+    await request(app.url).post(`/api/sessions/${sessionId}/start`).set('Authorization', `Bearer ${token}`).expect(200)
+    await waitForStatus(app, token, sessionId, 'WAITING_FOR_LICHESS_CHALLENGE')
+    await vi.waitFor(() => expect(mock.connections.get('/api/stream/event')).toBeGreaterThan(0))
+    mock.sendChallenge('claimed', { id: 'impostor', name: 'Impostor' })
+    await vi.waitFor(() => expect(mock.declined).toEqual(['claimed']))
+    mock.sendChallenge('verified')
+    await waitForStatus(app, token, sessionId, 'STREAMER_TURN')
+    expect(mock.accepted).toEqual(['verified'])
+  })
+
+  it('no longer gives a session with no username to whoever challenges first', async () => {
+    const app = await startApp()
+    const token = await signIn(app)
+    const sessionId = await createSession(app, token)
+    await request(app.url).post(`/api/sessions/${sessionId}/start`).set('Authorization', `Bearer ${token}`).expect(200)
+    await waitForStatus(app, token, sessionId, 'WAITING_FOR_LICHESS_CHALLENGE')
+    // A session from before verification existed, with no username recorded.
+    await app.app.get(PrismaService).session.update({ where: { id: sessionId }, data: { settingsJson: { roundDurationSeconds: 20 } } })
+    await vi.waitFor(() => expect(mock.connections.get('/api/stream/event')).toBeGreaterThan(0))
+    mock.sendChallenge('anyone', { id: 'random_player', name: 'Random Player' })
+    await vi.waitFor(() => expect(mock.declined).toEqual(['anyone']))
+    expect(mock.accepted).toEqual([])
+    expect(await statusOf(app, token, sessionId)).toBe('WAITING_FOR_LICHESS_CHALLENGE')
   })
 })
 

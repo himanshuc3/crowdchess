@@ -361,17 +361,21 @@ export class GameLoop {
     }
   }
 
-  /** The waiting session this challenger is for: an exact username match first, otherwise any session with no username set. */
+  /**
+   * The waiting session this challenger is for: the oldest one whose streamer proved this Lichess
+   * account. A challenge from anyone else is declined, so nobody can take over a waiting session.
+   * (Lichess ids are the lowercase usernames.)
+   */
   private async findSessionForChallenge(challengerId: string): Promise<string | null> {
+    const challenger = challengerId.toLowerCase()
+    if (!challenger) return null
     const waiting = await this.deps.prisma.session.findMany({
       where: { status: 'WAITING_FOR_LICHESS_CHALLENGE' },
       orderBy: { createdAt: 'asc' },
     })
     const wanted = (s: { settingsJson: unknown }) =>
       ((s.settingsJson as Partial<SessionSettings> | null)?.streamerLichessUsername ?? '').toLowerCase()
-    const exact = waiting.find((s) => wanted(s) === challengerId.toLowerCase())
-    if (exact) return exact.id
-    return waiting.find((s) => wanted(s) === '')?.id ?? null
+    return waiting.find((s) => wanted(s) === challenger)?.id ?? null
   }
 
   private async sessionForGame(lichessGameId: string): Promise<string | null> {

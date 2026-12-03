@@ -25,8 +25,13 @@ export class SessionsService {
     private readonly audit: AuditService,
   ) {}
 
+  /**
+   * Creates a session. The streamer must have proved their Lichess account first: the bot accepts
+   * a challenge only from that account, which is filled in here from the user, whatever the request says.
+   */
   async create(userId: string, input: CreateSessionRequest) {
-    const settings = SessionSettingsSchema.parse(input.settings ?? {})
+    const lichessUsername = await this.verifiedLichessUsername(userId)
+    const settings = SessionSettingsSchema.parse({ ...(input.settings ?? {}), streamerLichessUsername: lichessUsername })
     const session = await this.state.create({
       streamerUserId: userId,
       mode: input.mode,
@@ -35,6 +40,14 @@ export class SessionsService {
       youtubeBroadcastTitle: input.youtubeBroadcastTitle ? sanitizeDisplayName(input.youtubeBroadcastTitle, 150) || undefined : undefined,
     })
     return { session: toSessionDto(session) }
+  }
+
+  private async verifiedLichessUsername(userId: string): Promise<string> {
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { lichessUserId: true, lichessUsername: true } })
+    if (!user?.lichessUserId || !user.lichessUsername) {
+      throw new ConflictException('Verify your Lichess account first, so the bot knows whose challenge to accept')
+    }
+    return user.lichessUsername
   }
 
   async list(userId: string) {
@@ -67,7 +80,13 @@ export class SessionsService {
    * validated again against the new state, so a click is not rejected by a race it cannot see.
    */
   async control(userId: string, sessionId: string, event: SessionEvent, reason: string) {
-    await this.findOwned(userId, sessionId)
+    const owned = await this.findOwned(userId, sessionId)
+    if (event.type === 'START' && owned.status === 'DRAFT') {
+      // The account may have changed (verified again) since the session was created: use the current one.
+      const lichessUsername = await this.verifiedLichessUsername(userId)
+      const settings = SessionSettingsSchema.parse({ ...((owned.settingsJson as object | null) ?? {}), streamerLichessUsername: lichessUsername })
+      await this.prisma.session.updateMany({ where: { id: sessionId, status: 'DRAFT' }, data: { settingsJson: settings } })
+    }
     for (let attempt = 1; ; attempt++) {
       try {
         const record = await this.state.apply(sessionId, event, reason)

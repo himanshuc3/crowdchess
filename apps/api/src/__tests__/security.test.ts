@@ -23,7 +23,7 @@ async function start(options: Parameters<typeof startTestApp>[0] = {}) {
   return app
 }
 const login = async (app: TestApp, name = 'Streamer') => {
-  const res = await request(app.url).post('/api/auth/dev-login').send({ displayName: name }).expect(200)
+  const res = await request(app.url).post('/api/auth/dev-login').send({ displayName: name, lichessUsername: 'streamer' }).expect(200)
   return { token: res.body.token as string, userId: res.body.user.id as string, cookie: res.headers['set-cookie'] as unknown as string[] }
 }
 

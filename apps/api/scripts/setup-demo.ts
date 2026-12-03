@@ -35,7 +35,7 @@ async function call(method: string, path: string, body?: unknown) {
   return text ? JSON.parse(text) : null
 }
 
-const { user } = await call('POST', '/api/auth/dev-login', { displayName: `demo-${Date.now()}` })
+const { user } = await call('POST', '/api/auth/dev-login', { displayName: `demo-${Date.now()}`, lichessUsername: "magnus_c" })
 
 console.log('\nStep 1: connect YouTube')
 console.log('  status:', JSON.stringify(await call('GET', '/api/youtube/status')))

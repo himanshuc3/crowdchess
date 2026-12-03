@@ -31,7 +31,7 @@ const youtubeConfig = (overrides: Record<string, string | undefined> = {}) =>
   })
 
 async function login(s: TestApp, name = 'YT') {
-  const res = await request(s.url).post('/api/auth/dev-login').send({ displayName: name }).expect(200)
+  const res = await request(s.url).post('/api/auth/dev-login').send({ displayName: name, lichessUsername: 'streamer' }).expect(200)
   return { auth: { Authorization: `Bearer ${res.body.token}` }, userId: res.body.user.id as string }
 }
 
