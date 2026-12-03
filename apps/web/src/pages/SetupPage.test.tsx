@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../App'
 import { FakeSocket } from '../test/fakes'
-import { BROADCASTS, NEW_SESSION_ID, USER, json, stubApi, type Handler } from '../test/utils'
+import { BROADCASTS, NEW_SESSION_ID, USER, VERIFIED_USER, json, stubApi, type Handler } from '../test/utils'
 
 const SETTINGS = { roundDurationSeconds: 20, gracePeriodSeconds: 5, tieBreak: 'RANDOM', noProposalBehavior: 'SKIP', maxCandidatesPerRound: 50, chaosWeighting: 'UNIFORM' }
 const SESSION_ROW = {
@@ -23,7 +23,7 @@ const SESSION_ROW = {
 
 function routes(overrides: Record<string, Handler> = {}): Record<string, Handler> {
   return {
-    'GET /api/auth/me': json(200, { user: USER }),
+    'GET /api/auth/me': json(200, { user: VERIFIED_USER }),
     'GET /api/youtube/status': json(200, { connected: true, channelId: 'UCabc', channelTitle: 'Ada plays chess' }),
     'GET /api/youtube/broadcasts': json(200, { broadcasts: BROADCASTS }),
     'POST /api/sessions': json(201, { session: { id: NEW_SESSION_ID, status: 'DRAFT', mode: 'DEMOCRACY', settings: SETTINGS, createdAt: '2026-11-07T10:00:00.000Z' } }),
@@ -72,7 +72,6 @@ describe('the setup flow', () => {
     // 2. configure
     expect(await screen.findByRole('radio', { name: /^Democracy/ })).toBeChecked()
     expect(currentStep()).toContain('Configure')
-    await userEvent.type(screen.getByLabelText('Your Lichess username'), 'magnus_c')
     await pick('Continue')
 
     // 3. start
@@ -97,11 +96,10 @@ describe('the setup flow', () => {
     const { calls } = stubApi(routes({ 'GET /api/youtube/status': json(200, { connected: false, channelId: null, channelTitle: null }) }))
     renderSetup()
     await userEvent.click(await screen.findByRole('button', { name: 'Continue without a stream' }))
-    expect(await screen.findByLabelText('Your Lichess username')).toBeInTheDocument()
+    expect(await screen.findByText('magnus_c')).toBeInTheDocument()
     expect(currentStep()).toContain('Configure')
     expect(calls.some((c) => c.url.includes('/broadcasts'))).toBe(false)
 
-    await userEvent.type(screen.getByLabelText('Your Lichess username'), 'magnus_c')
     await pick('Continue')
     expect(await screen.findByText('None: viewers cannot take part')).toBeInTheDocument()
     await pick('Create and start')
@@ -116,30 +114,26 @@ describe('the setup flow', () => {
     renderSetup()
     await userEvent.click(await screen.findByRole('radio', { name: 'Select Tomorrow’s stream' }))
     await pick('Continue to configure')
-    await userEvent.type(await screen.findByLabelText('Your Lichess username'), 'magnus_c')
     setSlider('Voting window', 45)
     await pick('Continue')
     await screen.findByRole('button', { name: 'Create and start' })
 
     await pick('Edit settings') // → configure, with what was entered
-    expect(await screen.findByLabelText('Your Lichess username')).toHaveValue('magnus_c')
+    expect(await screen.findByText('magnus_c')).toBeInTheDocument()
     expect(slider('Voting window')).toHaveValue('45')
     await pick('Back') // → stream, still chosen
     expect(await screen.findByRole('radio', { name: 'Select Tomorrow’s stream' })).toBeChecked()
   })
 
-  it('does not move on from configuring until the username is valid, and says what is wrong', async () => {
-    stubApi(routes({ 'GET /api/youtube/status': json(200, { connected: false, channelId: null, channelTitle: null }) }))
+  it('does not move on from connecting until the Lichess account is verified, and says why', async () => {
+    stubApi(routes({ 'GET /api/auth/me': json(200, { user: USER }) }))
     renderSetup()
-    await userEvent.click(await screen.findByRole('button', { name: 'Continue without a stream' }))
-    await pick('Continue')
-    expect(await screen.findByText('Enter your Lichess username')).toBeInTheDocument()
-    expect(currentStep()).toContain('Configure')
-
-    await userEvent.type(screen.getByLabelText('Your Lichess username'), 'not valid!')
-    expect(await screen.findByText('Use 2 to 20 letters, digits, underscores or hyphens')).toBeInTheDocument()
-    await pick('Continue')
-    expect(currentStep()).toContain('Configure')
+    expect(await screen.findByRole('button', { name: 'Verify with Lichess' })).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('radio', { name: 'Select Chess vs chat' }))
+    expect(screen.getByRole('button', { name: 'Continue to configure' })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Continue without a stream' }))
+    expect(currentStep()).toContain('Connect')
+    expect(screen.getByRole('alert')).toHaveTextContent('Verify your Lichess account first')
   })
 
   it('shows what failed when the session cannot be created, and lets the streamer fix it and try again', async () => {
@@ -152,7 +146,6 @@ describe('the setup flow', () => {
     )
     renderSetup()
     await userEvent.click(await screen.findByRole('button', { name: 'Continue without a stream' }))
-    await userEvent.type(await screen.findByLabelText('Your Lichess username'), 'magnus_c')
     await pick('Continue')
     await pick('Create and start')
     expect(await screen.findByText('Could not create the session')).toBeInTheDocument()

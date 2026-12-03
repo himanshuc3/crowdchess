@@ -1577,3 +1577,39 @@ pnpm --filter @crowdchess/api demo:game
 - **Regression check:** all 4 fail against the old code.
 - **API (214 tests):** all pass. `demo:game` plays through to COMPLETED.
 - **E2E:** run together with H11, because the browser can't create sessions until the wizard can verify Lichess. That's why H10 was committed only after H11 passed.
+
+## Task H11: Lichess verification in the setup wizard
+### Steps
+- **API client and hooks:** `lichessVerify()` and `lichessVerifyCallback()`, with `useLichessVerify()` and `useLichessVerifyCallback()`. The callback hook updates the cached user.
+- **Callback page:** `LichessVerifyCallbackPage` at `/oauth/lichess` uses the shared `OAuthReturn` and goes back to `/setup`.
+- **Connect step** (`setup/ConnectStep.tsx`), new "Lichess account" card:
+  - Unverified: "Verify with Lichess". The browser is only ever sent to `https://lichess.org`; anything else is refused with a message.
+  - Verified: the account name and "Verify a different account".
+  - A 503 shows "not set up on this server".
+  - Verifying happens first in step 1, because the redirect resets the wizard. The YouTube connection is kept on the server.
+  - "Continue to configure" stays disabled until Lichess is verified and a stream is chosen. The reason is shown and linked with `aria-describedby`.
+  - "Continue without a stream" is blocked with an alert until Lichess is verified.
+- **Configure step:** the username input and its client-side checks are replaced by the verified account, shown read-only. Submitting without one shows a message.
+- **E2E:**
+  - The harness sets `LICHESS_OAUTH_URL=https://lichess.org/oauth`, so the consent page is the real address, which the tests intercept as they do Google's. The token exchange still goes to the mock.
+  - `support.ts`: `approveLichessConsent()` and `verifyLichess()`. `setUpSession` verifies Lichess first.
+  - Two new specs: a stranger's challenge is declined while the verified account's starts the game; setup won't go on before verification and says why.
+### Commands
+```
+cd apps/web && pnpm exec tsc --noEmit -p . && pnpm vitest run
+pnpm e2e
+pnpm turbo build test
+```
+### Verified
+- **Web (332 tests):**
+  - The card's unverified and verified states.
+  - Redirects go only to Lichess, and anything else is refused.
+  - Continue and skip are gated with visible reasons.
+  - 503 shows a message.
+  - The configure step shows the verified account and refuses to go on without one.
+  - The callback page exchanges the code once, stores the account, explains a cancel and shows the API's reason for a refusal.
+  - The full setup flow passes with a verified user.
+- **E2E:** `pnpm e2e` passes 24/24. All modes and the reliability specs now go through Lichess verification.
+- **Full run:** `pnpm turbo build test` passes 22/22.
+### Learnings
+- One scripted edit to `setUpSession` silently didn't apply (a blank line in the original text). The e2e failures were timeouts with no failing step named. The Playwright trace's action list showed the step had never run. Check scripted edits with grep afterwards.

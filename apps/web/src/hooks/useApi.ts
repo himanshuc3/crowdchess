@@ -57,6 +57,20 @@ export function useGoogleSignInCallback() {
   })
 }
 
+/** Starts Lichess verification: asks the API for Lichess's consent address. The caller sends the browser there. */
+export function useLichessVerify() {
+  return useMutation({ mutationFn: () => api.lichessVerify() })
+}
+
+/** Finishes Lichess verification (on the page Lichess returns to); the user now has `lichessUsername`. */
+export function useLichessVerifyCallback() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ code, state }: { code: string; state: string }) => api.lichessVerifyCallback(code, state),
+    onSuccess: (user) => client.setQueryData(queryKeys.me, user),
+  })
+}
+
 /** Signs out, and forgets everything that belonged to the signed-in streamer. */
 export function useLogout() {
   const client = useQueryClient()

@@ -42,6 +42,8 @@ export function renderWithProviders(ui: ReactElement, { path = '/' }: { path?: s
 }
 
 export const USER = { id: '550e8400-e29b-41d4-a716-446655440099', displayName: 'Ada', lichessUsername: null }
+/** The same streamer after proving their Lichess account. */
+export const VERIFIED_USER = { ...USER, lichessUsername: 'magnus_c' }
 export const NEW_SESSION_ID = '550e8400-e29b-41d4-a716-446655440123'
 
 export const BROADCASTS = [

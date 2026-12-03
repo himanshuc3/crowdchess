@@ -5,8 +5,8 @@ import { ChoiceGroup } from '@/components/ChoiceGroup'
 import { RangeField } from '@/components/RangeField'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { buildCreateRequest, defaultRoundSeconds, limits, LICHESS_USERNAME, MODES, type ModeConfigValues } from './config'
+import { useMe } from '@/hooks/useApi'
+import { buildCreateRequest, defaultRoundSeconds, limits, MODES, type ModeConfigValues } from './config'
 
 export interface ConfigureStepProps {
   initial: ModeConfigValues
@@ -27,7 +27,6 @@ const Section = ({ title, help, children }: { title: string; help?: string; chil
 /** Step 2: how viewers play. The options are the ones the server supports; the right-hand panel says what they mean in a game. */
 export function ConfigureStep({ initial, onBack, onSubmit }: ConfigureStepProps) {
   const [values, setValues] = useState(initial)
-  const [showErrors, setShowErrors] = useState(false)
   const previousMode = useRef(initial.mode)
   const set = <K extends keyof ModeConfigValues>(key: K, value: ModeConfigValues[K]) => setValues((v) => ({ ...v, [key]: value }))
 
@@ -39,21 +38,21 @@ export function ConfigureStep({ initial, onBack, onSubmit }: ConfigureStepProps)
       return { ...v, mode, roundDurationSeconds }
     })
 
-  const username = values.streamerLichessUsername.trim()
-  const usernameError = !username ? 'Enter your Lichess username' : !LICHESS_USERNAME.test(username) ? 'Use 2 to 20 letters, digits, underscores or hyphens' : null
+  // The account the streamer verified on step 1; the server fills it in too, whatever is sent.
+  const verified = useMe().data?.lichessUsername ?? null
   const [formError, setFormError] = useState<string | null>(null)
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
-    setShowErrors(true)
-    if (usernameError) return
+    if (!verified) return setFormError('Verify your Lichess account on the first step before going on.')
+    const next = { ...values, streamerLichessUsername: verified }
     try {
-      buildCreateRequest(values, null) // the same check the server will make
+      buildCreateRequest(next, null) // the same check the server will make
     } catch {
       return setFormError('Some of these settings are not valid')
     }
     setFormError(null)
-    onSubmit({ ...values, streamerLichessUsername: username })
+    onSubmit(next)
   }
 
   return (
@@ -70,28 +69,10 @@ export function ConfigureStep({ initial, onBack, onSubmit }: ConfigureStepProps)
           />
         </Section>
 
-        <Section title="Your Lichess username" help="Only a challenge from this account will be accepted.">
-          <div className="grid gap-2">
-            <label htmlFor="lichess-username" className="sr-only">
-              Your Lichess username
-            </label>
-            <Input
-              id="lichess-username"
-              value={values.streamerLichessUsername}
-              onChange={(e) => set('streamerLichessUsername', e.target.value)}
-              placeholder="e.g. magnus_c"
-              autoComplete="off"
-              spellCheck={false}
-              aria-invalid={showErrors && Boolean(usernameError)}
-              aria-describedby={showErrors && usernameError ? 'lichess-username-error' : undefined}
-              className="max-w-sm"
-            />
-            {showErrors && usernameError && (
-              <p id="lichess-username-error" role="alert" className="text-sm text-danger">
-                {usernameError}
-              </p>
-            )}
-          </div>
+        <Section title="Your Lichess account" help="Only a challenge from this account will be accepted. You verified it on the first step.">
+          <p data-testid="verified-lichess-account" className="font-semibold">
+            {verified ?? <span className="text-danger">Not verified yet</span>}
+          </p>
         </Section>
 
         <Section title="Timing">

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { approveGoogleConsent, control, E2E_GOOGLE_ACCOUNT, status } from './support'
+import { approveGoogleConsent, control, E2E_GOOGLE_ACCOUNT, status, verifyLichess } from './support'
 
 test.beforeEach(async () => {
   await control.reset()
@@ -23,8 +23,8 @@ test('signing in with Google connects the channel, and signing in again finds th
   await expect(page.getByRole('button', { name: 'Connect YouTube' })).toHaveCount(0)
 
   // A session, so there is something to find after signing in again.
+  await verifyLichess(page, 'google_streamer')
   await page.getByRole('button', { name: 'Continue without a stream' }).click()
-  await page.getByLabel('Your Lichess username').fill('google_streamer')
   await page.getByRole('button', { name: 'Continue', exact: true }).click()
   await page.getByRole('button', { name: 'Create and start' }).click()
   await page.waitForURL(/\/dashboard\/[0-9a-f-]{36}$/)
@@ -46,8 +46,8 @@ test('another Google account does not see the first one’s sessions', async ({ 
   await first.goto('/')
   await first.getByRole('button', { name: 'Continue with Google' }).click()
   await first.getByRole('link', { name: 'Start a new session' }).click()
+  await verifyLichess(first, 'first_streamer')
   await first.getByRole('button', { name: 'Continue without a stream' }).click()
-  await first.getByLabel('Your Lichess username').fill('first_streamer')
   await first.getByRole('button', { name: 'Continue', exact: true }).click()
   await first.getByRole('button', { name: 'Create and start' }).click()
   await first.waitForURL(/\/dashboard\//)

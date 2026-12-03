@@ -7,6 +7,8 @@ import { cn } from '@/lib/utils'
 
 /** Google's sign-in and consent pages. The app only ever sends the browser there for Google. */
 export const GOOGLE_ORIGIN = 'https://accounts.google.com'
+/** Lichess's consent page. The app only ever sends the browser there for Lichess. */
+export const LICHESS_ORIGIN = 'https://lichess.org'
 
 export interface OAuthReturnText {
   /** Shown while the API finishes the exchange. */

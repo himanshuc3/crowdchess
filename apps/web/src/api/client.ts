@@ -1,6 +1,7 @@
 import {
   ConnectYouTubeResponseSchema,
   GoogleSignInResponseSchema,
+  LichessVerifyResponseSchema,
   MeResponseSchema,
   CreateSessionResponseSchema,
   GetSessionResponseSchema,
@@ -91,6 +92,11 @@ export function createApiClient({ baseUrl = '', fetch: fetchImpl }: ApiClientOpt
     /** Finishes Google sign-in with the `code` and `state` Google put in the redirect. */
     googleSignInCallback: (code: string, state: string) =>
       request(`/api/auth/google/callback?${new URLSearchParams({ code, state })}`, MeResponseSchema).then((r) => r.user),
+    /** Starts proving which Lichess account is the streamer's; returns Lichess's consent address. */
+    lichessVerify: () => request('/api/lichess/verify', LichessVerifyResponseSchema, { method: 'POST' }).then((r) => r.redirectUrl),
+    /** Finishes it with the `code` and `state` Lichess put in the redirect; returns the updated user. */
+    lichessVerifyCallback: (code: string, state: string) =>
+      request(`/api/lichess/verify/callback?${new URLSearchParams({ code, state })}`, MeResponseSchema).then((r) => r.user),
     /** Ends the browser session. */
     logout: () => request('/api/auth/logout', z.object({ ok: z.literal(true) }), { method: 'POST' }).then(() => undefined),
     /** The Lichess account to challenge; null when the server has no bot. */

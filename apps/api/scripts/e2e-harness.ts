@@ -87,6 +87,9 @@ const config = loadConfig({
   YOUTUBE_REDIRECT_URI: `http://localhost:${WEB_PORT}/oauth/youtube`,
   GOOGLE_SIGNIN_REDIRECT_URI: `http://localhost:${WEB_PORT}/oauth/google`,
   LICHESS_REDIRECT_URI: `http://localhost:${WEB_PORT}/oauth/lichess`,
+  // The consent page is the real address (the browser tests intercept it, as they do Google's);
+  // the token exchange and account lookup go to the mock through LICHESS_BASE_URL.
+  LICHESS_OAUTH_URL: 'https://lichess.org/oauth',
   YOUTUBE_API_BASE_URL: youtube.url,
   YOUTUBE_TOKEN_URL: youtube.tokenUrl,
 })

@@ -7,11 +7,10 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import { useBroadcasts, useYoutubeConnect, useYoutubeStatus } from '@/hooks/useApi'
+import { useBroadcasts, useLichessVerify, useMe, useYoutubeConnect, useYoutubeStatus } from '@/hooks/useApi'
 import { cn } from '@/lib/utils'
+import { GOOGLE_ORIGIN, LICHESS_ORIGIN } from '@/pages/OAuthReturn'
 import { videoIdFromLink } from './stream-link'
-
-const GOOGLE_ORIGIN = 'https://accounts.google.com'
 
 export interface ConnectStepProps {
   value: Broadcast | null
@@ -19,17 +18,26 @@ export interface ConnectStepProps {
   onContinue: () => void
   /** Carry on without a stream: no audience chat, so nobody but the streamer can take part. */
   onSkip: () => void
-  /** Sends the browser to Google. Replaced in tests. */
+  /** Sends the browser to Google or Lichess. Replaced in tests. */
   onRedirect?: (url: string) => void
 }
 
 const Skeleton = () => <div role="status" aria-label="Loading" className="h-40 animate-pulse rounded-base bg-track" />
 
-/** Step 1: link the YouTube channel (once), then choose the stream whose chat the audience will use. */
-export function ConnectStep({ value, onChange, onContinue, onSkip, onRedirect = (url) => window.location.assign(url) }: ConnectStepProps) {
+/**
+ * Step 1: prove the Lichess account (the bot accepts a challenge only from it), link the YouTube
+ * channel (once), then choose the stream whose chat the audience will use.
+ */
+export function ConnectStep({ value, onChange, onContinue, onSkip: skipStream, onRedirect = (url) => window.location.assign(url) }: ConnectStepProps) {
   const status = useYoutubeStatus()
   const connected = status.data?.connected === true
   const broadcasts = useBroadcasts(connected)
+  const me = useMe()
+  const lichess = me.data?.lichessUsername ?? null
+  const [skipBlocked, setSkipBlocked] = useState(false)
+  // Going on without a stream still needs the Lichess account: there is no game without it.
+  const onSkip = () => (lichess ? skipStream() : setSkipBlocked(true))
+  const blocker = !lichess ? 'Verify your Lichess account to continue.' : !value ? 'Choose a stream to continue.' : null
 
   const left = (() => {
     if (status.isPending) return <Skeleton />
@@ -53,13 +61,35 @@ export function ConnectStep({ value, onChange, onContinue, onSkip, onRedirect = 
   return (
     <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,380px)]">
       <section className="grid gap-5">{left}</section>
-      <ChatConnection connected={connected} channel={status.data?.channelTitle ?? status.data?.channelId ?? null} stream={value} onRedirect={onRedirect} />
+      <div className="grid gap-6">
+        <LichessAccount username={lichess} loading={me.isPending} onRedirect={onRedirect} />
+        <ChatConnection connected={connected} channel={status.data?.channelTitle ?? status.data?.channelId ?? null} stream={value} onRedirect={onRedirect} />
+      </div>
 
       <footer className="flex flex-wrap items-center justify-between gap-4 border-t-(length:--border-width) border-border/30 pt-6 lg:col-span-2">
         <span className="text-sm text-muted-foreground">Step 1 of 3</span>
-        <Button size="lg" className="font-semibold" disabled={!value} onClick={onContinue}>
-          Continue to configure
-        </Button>
+        <div className="flex flex-wrap items-center gap-4">
+          {skipBlocked && !lichess ? (
+            <p role="alert" className="text-sm text-danger">
+              Verify your Lichess account first: the bot only accepts a challenge from it.
+            </p>
+          ) : (
+            blocker && (
+              <p id="continue-blocked" className="text-sm text-muted-foreground">
+                {blocker}
+              </p>
+            )
+          )}
+          <Button
+            size="lg"
+            className="font-semibold"
+            disabled={Boolean(blocker)}
+            aria-describedby={blocker && !(skipBlocked && !lichess) ? 'continue-blocked' : undefined}
+            onClick={onContinue}
+          >
+            Continue to configure
+          </Button>
+        </div>
       </footer>
     </div>
   )
@@ -252,6 +282,66 @@ function Check({ done, children, hint }: { done: boolean; children: ReactNode; h
         {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
       </span>
     </li>
+  )
+}
+
+/** The Lichess account the streamer proved is theirs: only its challenge starts the game. */
+function LichessAccount({ username, loading, onRedirect }: { username: string | null; loading: boolean; onRedirect?: (url: string) => void }) {
+  const verify = useLichessVerify()
+  const notConfigured = verify.error instanceof ApiError && verify.error.status === 503
+  const sentSomewhereElse = verify.isSuccess && new URL(verify.data).origin !== LICHESS_ORIGIN
+  const start = () =>
+    verify.mutate(undefined, {
+      onSuccess: (url) => {
+        // The server picks where we go; only ever go to Lichess.
+        if (new URL(url).origin === LICHESS_ORIGIN) onRedirect?.(url)
+      },
+    })
+  return (
+    <Card className="gap-4 bg-secondary-background">
+      <CardHeader>
+        <CardTitle className="text-xl">Lichess account</CardTitle>
+      </CardHeader>
+      <CardContent className="grid gap-4">
+        {loading ? (
+          <div role="status" aria-label="Loading" className="h-10 animate-pulse rounded-base bg-track" />
+        ) : (
+          <ul aria-label="Lichess checks" className="m-0 grid list-none gap-3 p-0 text-sm">
+            <Check done={Boolean(username)} hint={username ? `Account: ${username}` : 'Only a challenge from this account will start the game.'}>
+              Your Lichess account is verified
+            </Check>
+          </ul>
+        )}
+        {notConfigured && (
+          <Alert variant="warning">
+            <AlertTitle>Lichess verification is not set up on this server</AlertTitle>
+            <AlertDescription>Ask whoever runs this CrowdChess server to set LICHESS_REDIRECT_URI.</AlertDescription>
+          </Alert>
+        )}
+        {verify.isError && !notConfigured && (
+          <Alert variant="destructive">
+            <AlertTitle>Could not start the verification</AlertTitle>
+            <AlertDescription>{verify.error.message}</AlertDescription>
+          </Alert>
+        )}
+        {sentSomewhereElse && (
+          <Alert variant="destructive">
+            <AlertTitle>Refused to open an unexpected address</AlertTitle>
+            <AlertDescription>The server asked to send you somewhere other than Lichess, so nothing was opened.</AlertDescription>
+          </Alert>
+        )}
+        {!loading &&
+          (username ? (
+            <button type="button" onClick={start} disabled={verify.isPending} className="w-fit text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground">
+              Verify a different account
+            </button>
+          ) : (
+            <Button className="w-fit font-semibold" onClick={start} disabled={verify.isPending}>
+              {verify.isPending ? 'Opening Lichess…' : 'Verify with Lichess'}
+            </Button>
+          ))}
+      </CardContent>
+    </Card>
   )
 }
 

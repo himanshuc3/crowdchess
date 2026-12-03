@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import type { Broadcast } from '@crowdchess/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BROADCASTS, json, renderWithProviders, stubApi } from '../test/utils'
+import { BROADCASTS, json, renderWithProviders, stubApi as stubAll, USER, VERIFIED_USER, type Handler } from '../test/utils'
 import { ConnectStep } from './ConnectStep'
 
 const CONNECTED = json(200, { connected: true, channelId: 'UCabc', channelTitle: 'Ada plays chess' })
@@ -20,6 +20,9 @@ function Harness({ onContinue = vi.fn(), onSkip = vi.fn(), onRedirect = vi.fn() 
 }
 
 afterEach(() => vi.unstubAllGlobals())
+
+/** The API, with a streamer who already verified their Lichess account unless a test says otherwise. */
+const stubApi = (routes: Record<string, Handler>) => stubAll({ 'GET /api/auth/me': json(200, { user: VERIFIED_USER }), ...routes })
 
 describe('ConnectStep: not connected yet', () => {
   it('offers to connect YouTube, and only ever sends the browser to Google', async () => {
@@ -177,5 +180,56 @@ describe('ConnectStep: connected', () => {
     await screen.findByRole('button', { name: 'Connect YouTube' })
     expect(screen.queryByLabelText('Paste a stream link')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Continue without a stream' }))
+  })
+})
+
+describe('ConnectStep: Lichess account', () => {
+  const unverified = { 'GET /api/auth/me': json(200, { user: USER }), 'GET /api/youtube/status': CONNECTED, 'GET /api/youtube/broadcasts': json(200, { broadcasts: LIVE }) }
+
+  it('asks to verify the Lichess account, and only ever sends the browser to Lichess', async () => {
+    stubApi({ ...unverified, 'POST /api/lichess/verify': json(200, { redirectUrl: 'https://lichess.org/oauth?state=s' }) })
+    const onRedirect = vi.fn()
+    renderWithProviders(<Harness onRedirect={onRedirect} />)
+    expect(await screen.findByText('Only a challenge from this account will start the game.')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Verify with Lichess' }))
+    await waitFor(() => expect(onRedirect).toHaveBeenCalledWith('https://lichess.org/oauth?state=s'))
+  })
+
+  it('refuses to follow a verification address that is not Lichess', async () => {
+    stubApi({ ...unverified, 'POST /api/lichess/verify': json(200, { redirectUrl: 'https://evil.example/oauth' }) })
+    const onRedirect = vi.fn()
+    renderWithProviders(<Harness onRedirect={onRedirect} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Verify with Lichess' }))
+    expect(await screen.findByText(/somewhere other than Lichess/)).toBeInTheDocument()
+    expect(onRedirect).not.toHaveBeenCalled()
+  })
+
+  it('does not continue, with a stream or without one, until the account is verified, and says why', async () => {
+    const onSkip = vi.fn()
+    stubApi(unverified)
+    renderWithProviders(<Harness onSkip={onSkip} />)
+    await userEvent.click(await screen.findByRole('radio', { name: 'Select Chess vs chat' }))
+    const next = screen.getByRole('button', { name: 'Continue to configure' })
+    expect(next).toBeDisabled()
+    expect(next).toHaveAccessibleDescription('Verify your Lichess account to continue.')
+    await userEvent.click(screen.getByRole('button', { name: 'Continue without a stream' }))
+    expect(onSkip).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent('Verify your Lichess account first')
+  })
+
+  it('shows the verified account, and offers to verify a different one', async () => {
+    stubApi({ 'GET /api/youtube/status': CONNECTED, 'GET /api/youtube/broadcasts': json(200, { broadcasts: LIVE }), 'POST /api/lichess/verify': json(200, { redirectUrl: 'https://lichess.org/oauth?username=magnus_c' }) })
+    const onRedirect = vi.fn()
+    renderWithProviders(<Harness onRedirect={onRedirect} />)
+    expect(await screen.findByText('Account: magnus_c')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Verify a different account' }))
+    await waitFor(() => expect(onRedirect).toHaveBeenCalled())
+  })
+
+  it('says when Lichess verification is not set up on the server', async () => {
+    stubApi({ ...unverified, 'POST /api/lichess/verify': json(503, { message: 'not configured' }) })
+    renderWithProviders(<Harness />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Verify with Lichess' }))
+    expect(await screen.findByText('Lichess verification is not set up on this server')).toBeInTheDocument()
   })
 })

@@ -65,6 +65,26 @@ export async function approveGoogleConsent(page: Page, { identity = E2E_GOOGLE_A
   })
 }
 
+/**
+ * Lichess's consent page, answered as Lichess would after `username` approves: back to the app's
+ * redirect address with a one-time code for the PKCE challenge the app sent (from the mock).
+ */
+export async function approveLichessConsent(page: Page, username = 'e2e_streamer') {
+  await page.route('https://lichess.org/oauth**', async (route) => {
+    const url = new URL(route.request().url())
+    const redirect = url.searchParams.get('redirect_uri')!
+    const { code } = await control.post<{ code: string }>('/lichess/oauth-code', { username, challenge: url.searchParams.get('code_challenge'), redirectUri: redirect })
+    await route.fulfill({ status: 302, headers: { location: `${redirect}?code=${encodeURIComponent(code)}&state=${encodeURIComponent(url.searchParams.get('state')!)}` } })
+  })
+}
+
+/** On the setup page: prove the Lichess account, and wait until setup shows it. */
+export async function verifyLichess(page: Page, username = 'e2e_streamer') {
+  await approveLichessConsent(page, username)
+  await page.getByRole('button', { name: 'Verify with Lichess' }).click()
+  await expect(page.getByText(`Account: ${username}`)).toBeVisible()
+}
+
 export interface GoogleAccount {
   sub: string
   email?: string
@@ -99,6 +119,9 @@ export async function setUpSession(page: Page, { mode = 'Democracy', onModeStep,
   await page.getByRole('link', { name: 'Start a new session' }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'Start a new session' })).toBeVisible()
 
+  // 0. prove the Lichess account (only its challenge will be accepted)
+  await verifyLichess(page, username)
+
   // 1. connect YouTube (through Google's consent, which the test answers) and see the channel
   await page.getByRole('button', { name: 'Connect YouTube' }).click()
   await expect(page.getByText('Channel: E2E Chess Channel')).toBeVisible()
@@ -111,7 +134,7 @@ export async function setUpSession(page: Page, { mode = 'Democracy', onModeStep,
   // 3. the mode and its settings
   await page.getByRole('radio', { name: new RegExp(`^${mode}`) }).check()
   await onModeStep?.(page)
-  await page.getByLabel('Your Lichess username').fill(username)
+  await expect(page.getByTestId('verified-lichess-account')).toHaveText(username)
   await page.getByLabel('Voting window').fill(String(roundSeconds))
   await page.getByLabel('Extra time if nobody answers').fill(String(graceSeconds))
   await page.getByRole('button', { name: 'Continue', exact: true }).click()

@@ -1,13 +1,19 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { json, renderWithProviders, stubApi, USER, VERIFIED_USER } from '../test/utils'
 import { defaultConfig, type ModeConfigValues } from './config'
 import { ConfigureStep } from './ConfigureStep'
+
+beforeEach(() => {
+  stubApi({ 'GET /api/auth/me': json(200, { user: VERIFIED_USER }) })
+})
+afterEach(() => vi.unstubAllGlobals())
 
 function setup(initial: Partial<ModeConfigValues> = {}) {
   const onSubmit = vi.fn()
   const onBack = vi.fn()
-  render(<ConfigureStep initial={{ ...defaultConfig, ...initial }} onBack={onBack} onSubmit={onSubmit} />)
+  renderWithProviders(<ConfigureStep initial={{ ...defaultConfig, ...initial }} onBack={onBack} onSubmit={onSubmit} />)
   return { onSubmit, onBack }
 }
 const slider = (name: string) => screen.getByRole('slider', { name })
@@ -22,7 +28,13 @@ describe('ConfigureStep', () => {
     expect(slider('Voting window')).toHaveValue(String(defaultConfig.roundDurationSeconds))
     expect(slider('Extra time if nobody answers')).toHaveValue(String(defaultConfig.gracePeriodSeconds))
     expect(slider('Most different moves in a round')).toHaveValue(String(defaultConfig.maxCandidatesPerRound))
-    expect(screen.getByLabelText('Your Lichess username')).toHaveValue('')
+  })
+
+  it('shows the verified Lichess account instead of asking for a username', async () => {
+    setup()
+    expect(await screen.findByText('magnus_c')).toBeInTheDocument()
+    expect(screen.getByTestId('verified-lichess-account')).toHaveTextContent('magnus_c')
+    expect(screen.queryByRole('textbox', { name: /Lichess/ })).toBeNull()
   })
 
   it('offers only what the server supports: no colour, voter or minimum-vote options', () => {
@@ -40,9 +52,9 @@ describe('ConfigureStep', () => {
     expect(screen.getAllByText('45s').length).toBeGreaterThan(0)
   })
 
-  it('submits what was entered, with the username trimmed', async () => {
+  it('submits what was entered, with the verified Lichess account', async () => {
     const { onSubmit } = setup()
-    await userEvent.type(screen.getByLabelText('Your Lichess username'), '  magnus_c ')
+    await screen.findByText('magnus_c')
     setSlider('Voting window', 45)
     setSlider('Extra time if nobody answers', 8)
     setSlider('Most different moves in a round', 10)
@@ -60,19 +72,13 @@ describe('ConfigureStep', () => {
     })
   })
 
-  it.each([
-    ['', 'Enter your Lichess username'],
-    ['a', 'Use 2 to 20 letters, digits, underscores or hyphens'],
-    ['has space', 'Use 2 to 20 letters, digits, underscores or hyphens'],
-    ['x'.repeat(21), 'Use 2 to 20 letters, digits, underscores or hyphens'],
-  ])('does not continue with the username %j, and says why', async (name, message) => {
+  it('does not continue before the Lichess account is verified, and says why', async () => {
+    stubApi({ 'GET /api/auth/me': json(200, { user: USER }) })
     const { onSubmit } = setup()
-    if (name) await userEvent.type(screen.getByLabelText('Your Lichess username'), name)
-    expect(screen.queryByRole('alert')).toBeNull() // nothing shouted before the streamer tries to continue
+    expect(await screen.findByText('Not verified yet')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    expect(screen.getByRole('alert')).toHaveTextContent(message)
-    expect(screen.getByLabelText('Your Lichess username')).toHaveAttribute('aria-invalid', 'true')
     expect(onSubmit).not.toHaveBeenCalled()
+    expect(screen.getByText(/Verify your Lichess account on the first step/)).toBeInTheDocument()
   })
 
   it('moves the voting window to the new mode’s usual length when it was left alone, but not when the streamer chose their own', async () => {

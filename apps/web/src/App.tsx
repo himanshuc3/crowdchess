@@ -5,6 +5,7 @@ import { NbLayout } from './components/NbLayout'
 import { DashboardPage } from './pages/DashboardPage'
 import { GoogleSignInCallbackPage } from './pages/GoogleSignInCallbackPage'
 import { HomePage } from './pages/HomePage'
+import { LichessVerifyCallbackPage } from './pages/LichessVerifyCallbackPage'
 import { NotFoundPage } from './pages/NotFoundPage'
 import { OAuthCallbackPage } from './pages/OAuthCallbackPage'
 import { SessionsPage } from './pages/SessionsPage'
@@ -26,6 +27,7 @@ export function App({ queryClient }: { queryClient?: QueryClient }) {
             <Route path="setup" element={<SetupPage />} />
             <Route path="oauth/youtube" element={<OAuthCallbackPage />} />
             <Route path="oauth/google" element={<GoogleSignInCallbackPage />} />
+            <Route path="oauth/lichess" element={<LichessVerifyCallbackPage />} />
             <Route path="dashboard/:sessionId" element={<DashboardPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Route>
