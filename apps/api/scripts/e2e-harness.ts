@@ -74,7 +74,6 @@ addBroadcasts()
 const config = loadConfig({
   ...process.env,
   NODE_ENV: 'development',
-  ALLOW_DEV_LOGIN: 'true',
   PORT: String(API_PORT),
   DATABASE_URL: dbUrl.toString(),
   REDIS_URL: redisUrl,

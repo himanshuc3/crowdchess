@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { control, feedLive, setUpSession, status } from './support'
+import { control, feedLive, setUpSession, signInWithGoogle, status } from './support'
 
 test.beforeEach(async () => {
   await control.reset()
@@ -7,9 +7,7 @@ test.beforeEach(async () => {
 
 /** The page after signing in is wired to the real API, end to end: the list, the running session, and the way back out. */
 test('signing in from the home page lands on an empty list that invites the first session', async ({ page }) => {
-  await page.goto('/')
-  await page.getByRole('button', { name: 'Sign in without Google (development)' }).click()
-  await expect(page).toHaveURL(/\/sessions$/)
+  await signInWithGoogle(page)
   await expect(page.getByRole('heading', { level: 1, name: 'Your sessions' })).toBeVisible()
   await expect(page.getByTestId('account')).toBeVisible()
   await expect(page.getByTestId('no-session')).toContainText('Start your first game with your chat')
@@ -57,12 +55,10 @@ test('a running session shows up with its live detail, opens its dashboard, and 
 })
 
 test('signing out leaves the sessions page and the list is not reachable until signing in again', async ({ page }) => {
-  await page.goto('/')
-  await page.getByRole('button', { name: 'Sign in without Google (development)' }).click()
-  await expect(page).toHaveURL(/\/sessions$/)
+  await signInWithGoogle(page)
   await page.getByRole('button', { name: 'Sign out' }).click()
   await expect(page).toHaveURL(/\/$/)
-  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible()
+  await expect(page.getByRole('banner').getByRole('button', { name: 'Continue with Google' })).toBeVisible()
 
   await page.goto('/sessions')
   await expect(page.getByText('Could not load your sessions')).toBeVisible() // the server refuses without a session

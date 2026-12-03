@@ -80,10 +80,10 @@ docker compose ps             # wait until everything is "healthy"
 - Dashboard: http://localhost:3000 (nginx serves the app and proxies `/api` and `/ws` to the API)
 - API: http://localhost:3001 (`/api/health`)
 
-The API applies database migrations on every start. `CROWDCHESS_ENV` defaults to `development`, where
-the home page also offers a development sign-in (no Google needed; `ALLOW_DEV_LOGIN=true`). With
+The API applies database migrations on every start. Streamers sign in with Google (**Continue with Google**,
+in the header or on the page), so the Google client must be set up even for local use. With
 `CROWDCHESS_ENV=production` the API refuses to start unless every production setting below is present,
-the development sign-in is switched off, and the session cookie is `Secure`, so serve it over HTTPS.
+and the session cookie is `Secure`, so serve it over HTTPS.
 Stop with `docker compose down` (add `-v` to delete the data).
 
 To use real Lichess and YouTube you also need the settings in [Sign-in and accounts](#sign-in-and-accounts);
@@ -133,7 +133,7 @@ docker compose --profile e2e down
 | `GOOGLE_SIGNIN_REDIRECT_URI`                                         | sign-in    | `<dashboard>/oauth/google`, registered on the Google client; production requires it            |
 | `LICHESS_REDIRECT_URI`                                               | Lichess    | `<dashboard>/oauth/lichess`; needed to verify streamers' accounts; production requires it      |
 | `LICHESS_OAUTH_CLIENT_ID`, `LICHESS_OAUTH_URL`                       | Lichess    | optional: the name shown to Lichess (default `crowdchess`), and the consent page (tests)       |
-| `ALLOW_DEV_LOGIN`                                                    | dev        | `true` offers sign-in without Google; never honoured in production                             |
+| `ALLOW_DEV_LOGIN`                                                    | scripts    | `true` enables `POST /api/auth/dev-login` for demo scripts and API tests; not in the web app; never in production |
 | `TRUST_PROXY`                                                        | proxies    | how many reverse proxies are in front of the API (compose: 1), so rate limits see real clients |
 | `CORS_ORIGINS`                                                       | browsers   | where the dashboard is served from (default `http://localhost:3000`); also the CSRF allow-list |
 | `LICHESS_BOT_TOKEN`                                                  | playing    | token of a Lichess **bot** account with the `bot:play` scope; production requires it           |
@@ -144,7 +144,7 @@ docker compose --profile e2e down
 
 ## Demo guide (Appendix B)
 
-1. Sign in from the home page (Google, or the development sign-in), then **Start a new session**: verify your Lichess account, connect YouTube (already done if you signed in with Google) and pick the live stream, configure how viewers play, review, and **Create and start** (the three-step setup wizard). The match screen then tells you to challenge the bot on Lichess.
+1. **Continue with Google** on the home page, then **Start a new session**: verify your Lichess account, connect YouTube (already done if you signed in with Google) and pick the live stream, configure how viewers play, review, and **Create and start** (the three-step setup wizard). The match screen then tells you to challenge the bot on Lichess.
 2. Challenge the CrowdChess bot account on Lichess from your own account; the bot accepts.
 3. The dashboard shows the board; the audience plays Black.
 4. Make a White move on Lichess.

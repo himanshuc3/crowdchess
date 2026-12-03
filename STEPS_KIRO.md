@@ -1646,3 +1646,19 @@ docker compose --profile e2e up -d --build e2e-harness web-e2e && E2E_EXTERNAL=1
 - Create the Google OAuth client and consent screen, and register `<dashboard>/oauth/google` and `<dashboard>/oauth/youtube`.
 - Sign in with a real Google account. Verify a real Lichess account. Play a game with real chat (docs/DEV_TEST_PLAN.md L1/L2).
 - Put HTTPS in front of nginx for production. The session cookie is `Secure` there, so plain HTTP can't sign in.
+
+## Follow-up: one sign-in, Continue with Google
+The home page had three sign-in buttons: "Continue with Google", the header's "Sign in" (the same Google flow) and "Sign in without Google (development)". Now there is one call to action, the same in both places.
+### Steps
+- **Home page** (`apps/web/src/pages/HomePage.tsx`): the header button reads "Continue with Google" with the Google icon, like the main button, and both start Google sign-in. When signed in, the header says "Your sessions" and the page says "Start a session". The copy says that signing in also connects YouTube.
+- **Development sign-in removed from the web app:**
+  - Deleted `auth/dev-login.ts`, `useDevLogin` and `api.devLogin`.
+  - Deleted `VITE_DEV_LOGIN` from `vite-env.d.ts`, `Dockerfile.web` and the compose build args.
+  - The API route stays for the demo scripts and API tests. Compose defaults `ALLOW_DEV_LOGIN` to `false`, and so does `.env.example`. The e2e harness no longer enables it.
+- **E2E:** `support.ts` gains `signInWithGoogle()` and `continueWithGoogle()`. `setUpSession` and every spec sign in with Google; the mock answers the consent. The separate "Connect YouTube" step is gone from setup, because sign-in connects the channel. The header button is exercised in `signin.spec.ts` and `sessions.spec.ts`.
+- **Docs:** README, DEV_TEST_PLAN (two new troubleshooting rows: "not available" and `redirect_uri_mismatch`), ARCHITECTURE, and the compose comments.
+### Verified
+- **Web tests (329):** both buttons redirect to Google. No other sign-in button exists. A non-Google address is refused, and a 503 shows a message. When signed in, the page shows "Your sessions" and "Start a session".
+- **E2E:** `pnpm e2e` passes 24/24, all through Google sign-in against the mock.
+- **Full run:** `pnpm turbo build test` passes 22/22.
+- **Docker:** rebuilt and healthy. The web bundle has no "without Google" text and does have "Continue with Google".

@@ -1,13 +1,12 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ApiError } from '@/api/client'
-import { DEV_LOGIN_ENABLED, DEV_LOGIN_NAME } from '@/auth/dev-login'
 import { Brand } from '@/components/BrandMark'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { GoogleIcon } from '@/home/GoogleIcon'
 import { HeroBoard } from '@/home/HeroBoard'
-import { useDevLogin, useGoogleSignIn, useMe } from '@/hooks/useApi'
+import { useGoogleSignIn, useMe } from '@/hooks/useApi'
 import { redirectTo } from '@/lib/redirect'
 import { GOOGLE_ORIGIN } from './OAuthReturn'
 
@@ -22,10 +21,9 @@ export function HomePage() {
   const navigate = useNavigate()
   const me = useMe()
   const google = useGoogleSignIn()
-  const login = useDevLogin()
   const [problem, setProblem] = useState<string | null>(null)
   const signedIn = Boolean(me.data)
-  const busy = google.isPending || login.isPending
+  const busy = google.isPending
 
   /** Google sign-in: the API gives Google's consent address, and Google sends the browser back to /oauth/google. */
   const signIn = () => {
@@ -42,12 +40,6 @@ export function HomePage() {
 
   const start = () => (signedIn ? navigate('/setup') : signIn())
 
-  const devSignIn = async () => {
-    setProblem(null)
-    await login.mutateAsync(DEV_LOGIN_NAME)
-    navigate('/sessions')
-  }
-
   return (
     <div className="nb-root">
       <header className="mx-auto flex w-full max-w-[1280px] items-center justify-between px-6 py-5 md:px-10">
@@ -58,7 +50,8 @@ export function HomePage() {
           </Button>
         ) : (
           <Button variant="neutral" size="lg" className="font-semibold" onClick={signIn} disabled={busy}>
-            Sign in
+            <GoogleIcon className="size-5" />
+            Continue with Google
           </Button>
         )}
       </header>
@@ -80,13 +73,8 @@ export function HomePage() {
                 {problem}
               </p>
             )}
-            {!signedIn && DEV_LOGIN_ENABLED && (
-              <Button variant="neutral" size="sm" className="mt-4 flex" onClick={devSignIn} disabled={busy}>
-                Sign in without Google (development)
-              </Button>
-            )}
             <p className="mt-5 max-w-md text-sm leading-relaxed text-muted-foreground">
-              CrowdChess reads your live chat to count votes. You choose which stream to connect after signing in.
+              Signing in with Google also connects your YouTube channel, so CrowdChess can read your live chat to count votes. You choose which stream to use after signing in.
             </p>
           </div>
 

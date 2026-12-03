@@ -84,9 +84,6 @@ export function createApiClient({ baseUrl = '', fetch: fetchImpl }: ApiClientOpt
 
   return {
     me: () => request('/api/auth/me', MeResponseSchema).then((r) => r.user),
-    /** Development sign-in; the server refuses it in production. */
-    devLogin: (displayName: string) =>
-      request('/api/auth/dev-login', MeResponseSchema.extend({ token: z.string() }), json({ displayName })).then((r) => r.user),
     /** Starts Google sign-in; returns Google's consent address to send the browser to. */
     googleSignIn: () => request('/api/auth/google', GoogleSignInResponseSchema, { method: 'POST' }).then((r) => r.redirectUrl),
     /** Finishes Google sign-in with the `code` and `state` Google put in the redirect. */

@@ -13,8 +13,8 @@
 # Settings come from .env in the repo root (copy .env.example). Ports are bound to 127.0.0.1 only.
 # Inside the compose network the services reach each other by name (postgres, redis, api).
 #
-# CROWDCHESS_ENV defaults to "development", which enables the development sign-in: real streamer
-# sign-in is not built yet, so with "production" nobody could log in.
+# CROWDCHESS_ENV defaults to "development". Streamers sign in with Google either way; "production"
+# also requires every production setting (see the README) and makes the session cookie Secure (HTTPS).
 
 name: crowdchess
 
@@ -73,8 +73,9 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
       # The API sits behind the bundled nginx: one proxy hop.
       TRUST_PROXY: ${TRUST_PROXY:-1}
-      # Development sign-in (no Google needed). Ignored when CROWDCHESS_ENV=production.
-      ALLOW_DEV_LOGIN: ${ALLOW_DEV_LOGIN:-true}
+      # The API's sign-in without Google, for scripts and API tests only (the web app does not offer it).
+      # Off unless set; never honoured when CROWDCHESS_ENV=production.
+      ALLOW_DEV_LOGIN: ${ALLOW_DEV_LOGIN:-false}
       LICHESS_BOT_TOKEN: ${LICHESS_BOT_TOKEN:-}
       LICHESS_BASE_URL: ${LICHESS_BASE_URL:-}
       YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}
@@ -92,9 +93,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.web
-      # Shows the development sign-in next to Google sign-in. Set VITE_DEV_LOGIN=false for production.
-      args:
-        VITE_DEV_LOGIN: ${VITE_DEV_LOGIN:-true}
     restart: unless-stopped
     depends_on:
       api: { condition: service_healthy }
@@ -139,8 +137,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.web
-      args:
-        VITE_DEV_LOGIN: 'true' # the browser tests sign in with it
     depends_on:
       e2e-harness: { condition: service_healthy }
     environment:

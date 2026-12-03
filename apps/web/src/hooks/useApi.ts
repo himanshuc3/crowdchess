@@ -28,18 +28,6 @@ export function useMe() {
   })
 }
 
-export function useDevLogin() {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: (displayName: string) => api.devLogin(displayName),
-    onSuccess: (user) => {
-      client.setQueryData(queryKeys.me, user)
-      // Everything that failed while signed out (the YouTube status, a session) can be asked again now.
-      void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'me' })
-    },
-  })
-}
-
 /** Starts Google sign-in: asks the API for Google's consent address. The caller sends the browser there. */
 export function useGoogleSignIn() {
   return useMutation({ mutationFn: () => api.googleSignIn() })

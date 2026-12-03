@@ -73,7 +73,8 @@ Bot API. A dashboard shows the board, the candidates, the countdown and the lead
    `GET /api/auth/google/callback`, which requires the state to match the cookie (no login CSRF),
    exchanges the code, reads the ID token (`iss`, `aud`, `exp` checked), finds or creates the user by
    Google `sub`, stores the **encrypted** YouTube refresh token, and sets the session cookie.
-   (Development and tests can use `POST /api/auth/dev-login` instead when `ALLOW_DEV_LOGIN=true`.)
+   (The demo scripts and API tests use `POST /api/auth/dev-login` when `ALLOW_DEV_LOGIN=true`; the web
+   app has no other sign-in than Google.)
 2. *Verify with Lichess*: `POST /api/lichess/verify` stores `{ userId, PKCE verifier }` under a one-time
    state and returns Lichess's consent URL. Lichess redirects to `/oauth/lichess?code&state`; the API
    exchanges the code, reads the account, revokes the token and records `lichessUserId`/`lichessUsername`

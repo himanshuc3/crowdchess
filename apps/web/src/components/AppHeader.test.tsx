@@ -51,7 +51,7 @@ describe('the signed-in header', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Sign out' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Let your chat make the moves.' })).toBeInTheDocument()
     expect(calls).toContain('POST /api/auth/logout')
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument())
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Continue with Google' })[0]).toBeInTheDocument())
     expect(screen.queryByTestId('account')).not.toBeInTheDocument()
   })
 

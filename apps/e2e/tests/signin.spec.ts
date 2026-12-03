@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { approveGoogleConsent, control, E2E_GOOGLE_ACCOUNT, status, verifyLichess } from './support'
+import { approveGoogleConsent, continueWithGoogle, control, E2E_GOOGLE_ACCOUNT, status, verifyLichess } from './support'
 
 test.beforeEach(async () => {
   await control.reset()
@@ -13,7 +13,7 @@ test.beforeEach(async () => {
 test('signing in with Google connects the channel, and signing in again finds the same sessions', async ({ page }) => {
   await approveGoogleConsent(page)
   await page.goto('/')
-  await page.getByRole('button', { name: 'Continue with Google' }).click()
+  await continueWithGoogle(page).click()
   await expect(page).toHaveURL(/\/sessions$/)
   await expect(page.getByTestId('account')).toContainText(E2E_GOOGLE_ACCOUNT.name!)
 
@@ -33,7 +33,8 @@ test('signing in with Google connects the channel, and signing in again finds th
 
   await page.getByRole('button', { name: 'Sign out' }).click()
   await expect(page).toHaveURL(/\/$/)
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  // Signing in again from the header's button, the same call to action.
+  await page.getByRole('banner').getByRole('button', { name: 'Continue with Google' }).click()
   await expect(page).toHaveURL(/\/sessions$/)
   await expect(page.getByTestId('account')).toContainText(E2E_GOOGLE_ACCOUNT.name!)
   await page.getByTestId('live-session').getByRole('link', { name: 'Open session' }).click()
@@ -44,7 +45,7 @@ test('another Google account does not see the first one’s sessions', async ({ 
   const first = await browser.newPage()
   await approveGoogleConsent(first)
   await first.goto('/')
-  await first.getByRole('button', { name: 'Continue with Google' }).click()
+  await continueWithGoogle(first).click()
   await first.getByRole('link', { name: 'Start a new session' }).click()
   await verifyLichess(first, 'first_streamer')
   await first.getByRole('button', { name: 'Continue without a stream' }).click()
@@ -55,7 +56,7 @@ test('another Google account does not see the first one’s sessions', async ({ 
   const second = await (await browser.newContext()).newPage()
   await approveGoogleConsent(second, { identity: { sub: 'e2e-google-other', name: 'Other Streamer' } })
   await second.goto('/')
-  await second.getByRole('button', { name: 'Continue with Google' }).click()
+  await continueWithGoogle(second).click()
   await expect(second.getByTestId('account')).toContainText('Other Streamer')
   await expect(second.getByTestId('no-session')).toBeVisible()
   await first.close()
@@ -68,8 +69,8 @@ test('cancelling on Google’s page leaves you signed out, with a way back', asy
     await route.fulfill({ status: 302, headers: { location: `${url.searchParams.get('redirect_uri')}?error=access_denied&state=${url.searchParams.get('state')}` } })
   })
   await page.goto('/')
-  await page.getByRole('button', { name: 'Continue with Google' }).click()
+  await continueWithGoogle(page).click()
   await expect(page.getByText('You are not signed in')).toBeVisible()
   await page.getByRole('link', { name: 'Back to the home page' }).click()
-  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible()
+  await expect(continueWithGoogle(page)).toBeVisible()
 })

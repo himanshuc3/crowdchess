@@ -80,7 +80,7 @@ pnpm dev                                 # web http://localhost:3000, API http:/
 
 Or everything in containers: `docker compose up -d --build`, then open <http://localhost:3000> (the same keys apply; details in the README).
 
-Sign in with **Continue with Google** on the home page (the Google account that owns the channel; it must be a test user while the consent screen is in Testing). That also connects the channel. Signing in again is the same streamer, with the same sessions. **Sign in without Google (development)** is still offered in development builds; each development sign-in is a new user. On the setup page, **Verify with Lichess** with your *streamer* Lichess account before going on: only that account's challenge is accepted.
+Sign in with **Continue with Google** on the home page (the Google account that owns the channel; it must be a test user while the consent screen is in Testing). That also connects the channel. Signing in again is the same streamer, with the same sessions. On the setup page, **Verify with Lichess** with your *streamer* Lichess account before going on: only that account's challenge is accepted.
 
 ---
 
@@ -202,7 +202,8 @@ Dashboard WebSocket: browser devtools → Network → WS → `/ws`. Health: `cur
 | Chat messages never appear | round not open (chat is only read during a round); wrong broadcast; quota exhausted |
 | Dashboard shows *Reconnecting* | API not running, or the browser origin is not in `CORS_ORIGINS` |
 | Port 5432 / 3000 in use | another Postgres or dev server; set `POSTGRES_PORT`, or stop the other process |
-| Sign-in button missing in Docker | the web image was built with `--build-arg VITE_DEV_LOGIN=false` |
+| "Google sign-in is not available on this server yet." | `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `GOOGLE_SIGNIN_REDIRECT_URI` or `ENCRYPTION_KEY` is missing |
+| Google says `redirect_uri_mismatch` | `<dashboard>/oauth/google` is not registered on the OAuth client |
 
 ## 8. Clean up
 

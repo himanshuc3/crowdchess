@@ -94,6 +94,18 @@ export interface GoogleAccount {
 /** The Google account the tests sign in with, unless a test says otherwise. */
 export const E2E_GOOGLE_ACCOUNT: GoogleAccount = { sub: 'e2e-google-streamer', email: 'streamer@example.com', name: 'E2E Streamer' }
 
+/** The page's "Continue with Google" (the header has the same button). */
+export const continueWithGoogle = (page: Page) => page.getByRole('main').getByRole('button', { name: 'Continue with Google' })
+
+/** Signs in from the home page with Google (the consent answered by the test as `identity`); lands on the sessions page. */
+export async function signInWithGoogle(page: Page, identity: GoogleAccount = E2E_GOOGLE_ACCOUNT) {
+  await approveGoogleConsent(page, { identity })
+  await page.goto('/')
+  await continueWithGoogle(page).click()
+  await expect(page).toHaveURL(/\/sessions$/)
+  await expect(page.getByTestId('account')).toBeVisible()
+}
+
 export interface SetupOptions {
   /** The mode's name as it reads on the form. Democracy by default. */
   mode?: 'Democracy' | 'Battle Royale' | 'Chaos'
@@ -105,25 +117,20 @@ export interface SetupOptions {
 }
 
 /**
- * The streamer's side of Appendix B steps 1-2, through the real UI: sign in from the home page, start a
- * session, connect YouTube, choose the live stream, configure it, create and start. Returns the new session's id.
+ * The streamer's side of Appendix B steps 1-2, through the real UI: sign in with Google (which also connects
+ * YouTube), start a session, verify Lichess, choose the live stream, configure it, create and start.
+ * Returns the new session's id.
  */
 export async function setUpSession(page: Page, { mode = 'Democracy', onModeStep, username = 'e2e_streamer', roundSeconds = 6, graceSeconds = 1 }: SetupOptions = {}): Promise<string> {
-  await approveGoogleConsent(page)
-
-  // Sign in from the home page (the development sign-in), then start a session from the list.
-  await page.goto('/')
-  await page.getByRole('button', { name: 'Sign in without Google (development)' }).click()
-  await expect(page).toHaveURL(/\/sessions$/)
-  await expect(page.getByTestId('account')).toBeVisible()
+  // Sign in with Google from the home page, then start a session from the list.
+  await signInWithGoogle(page)
   await page.getByRole('link', { name: 'Start a new session' }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'Start a new session' })).toBeVisible()
 
   // 0. prove the Lichess account (only its challenge will be accepted)
   await verifyLichess(page, username)
 
-  // 1. connect YouTube (through Google's consent, which the test answers) and see the channel
-  await page.getByRole('button', { name: 'Connect YouTube' }).click()
+  // 1. YouTube was connected by the sign-in consent: the channel is already there
   await expect(page.getByText('Channel: E2E Chess Channel')).toBeVisible()
 
   // 2. choose the live stream (the finished one is not offered)

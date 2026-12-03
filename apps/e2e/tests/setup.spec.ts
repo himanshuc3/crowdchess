@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { approveGoogleConsent, control, feedLive, setUpSession, status, verifyLichess } from './support'
+import { control, feedLive, setUpSession, signInWithGoogle, status, verifyLichess } from './support'
 
 test.beforeEach(async () => {
   await control.reset()
@@ -33,15 +33,12 @@ test('a session set up through the wizard is stored with its stream’s title an
 })
 
 test('the review shows the setup back, editing keeps what was entered, and the stepper follows along', async ({ page }) => {
-  await approveGoogleConsent(page)
-  await page.goto('/')
-  await page.getByRole('button', { name: 'Sign in without Google (development)' }).click()
+  await signInWithGoogle(page)
   await page.getByRole('link', { name: 'Start a new session' }).click()
   const step = () => page.getByRole('list', { name: 'Progress' }).getByRole('listitem').and(page.locator('[aria-current="step"]'))
 
   await expect(step()).toContainText('Connect stream')
   await verifyLichess(page, 'review_me')
-  await page.getByRole('button', { name: 'Connect YouTube' }).click()
   await expect(page.getByText('Channel: E2E Chess Channel')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Continue to configure' })).toBeDisabled() // nothing chosen yet
   await page.getByRole('radio', { name: 'Select Chess vs chat' }).check()
@@ -71,8 +68,7 @@ test('the review shows the setup back, editing keeps what was entered, and the s
 })
 
 test('a session can be started without a stream, and then has no title and no chat', async ({ page }) => {
-  await page.goto('/')
-  await page.getByRole('button', { name: 'Sign in without Google (development)' }).click()
+  await signInWithGoogle(page)
   await page.getByRole('link', { name: 'Start a new session' }).click()
   await verifyLichess(page, 'no_stream')
   await page.getByRole('button', { name: 'Continue without a stream' }).click()
@@ -119,11 +115,8 @@ test('the bot accepts a challenge only from the verified Lichess account', async
 })
 
 test('setup does not go on until the Lichess account is verified, and says why', async ({ page }) => {
-  await approveGoogleConsent(page)
-  await page.goto('/')
-  await page.getByRole('button', { name: 'Sign in without Google (development)' }).click()
+  await signInWithGoogle(page)
   await page.getByRole('link', { name: 'Start a new session' }).click()
-  await page.getByRole('button', { name: 'Connect YouTube' }).click()
   await page.getByRole('radio', { name: 'Select Chess vs chat' }).check()
   await expect(page.getByRole('button', { name: 'Continue to configure' })).toBeDisabled()
   await expect(page.getByText('Verify your Lichess account to continue.')).toBeVisible()

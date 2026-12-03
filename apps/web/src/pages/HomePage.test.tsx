@@ -1,23 +1,17 @@
 import { QueryClient } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { App } from '../App'
 import { USER_ID } from '../test/fakes'
 
-const flags = vi.hoisted(() => ({ devLogin: true }))
-vi.mock('@/auth/dev-login', () => ({
-  get DEV_LOGIN_ENABLED() {
-    return flags.devLogin
-  },
-  DEV_LOGIN_NAME: 'Streamer',
-}))
 const redirect = vi.hoisted(() => ({ to: [] as string[] }))
 vi.mock('@/lib/redirect', () => ({ redirectTo: (url: string) => redirect.to.push(url) }))
 
 const USER = { id: USER_ID, displayName: 'Ada', lichessUsername: null }
 const json = (status: number, body: unknown) => () => new Response(JSON.stringify(body), { status })
+const CONSENT = 'https://accounts.google.com/o/oauth2/v2/auth?state=abc'
 
 let routes: Record<string, () => Response>
 const calls: string[] = []
@@ -31,15 +25,16 @@ function renderHome() {
   )
 }
 
+const header = () => screen.getByRole('banner')
+const main = () => screen.getByRole('main')
+
 beforeEach(() => {
-  flags.devLogin = true
   redirect.to.length = 0
   window.localStorage.clear()
   calls.length = 0
   routes = {
     'GET /api/auth/me': json(401, { message: 'not signed in' }),
-    'POST /api/auth/dev-login': json(200, { user: USER, token: 't' }),
-    'POST /api/auth/google': json(200, { redirectUrl: 'https://accounts.google.com/o/oauth2/v2/auth?state=abc' }),
+    'POST /api/auth/google': json(200, { redirectUrl: CONSENT }),
   }
   vi.stubGlobal(
     'fetch',
@@ -51,84 +46,60 @@ beforeEach(() => {
     }),
   )
 })
+
 afterEach(() => {
   vi.unstubAllGlobals()
 })
 
 describe('home page', () => {
-  it('says what CrowdChess does and how to start', async () => {
+  it('says what CrowdChess does and offers one way in: Continue with Google, in the header and the page', async () => {
     renderHome()
     expect(await screen.findByRole('heading', { level: 1, name: 'Let your chat make the moves.' })).toBeInTheDocument()
-    expect(screen.getByText('For YouTube streamers')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Continue with Google' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+    expect(within(header()).getByRole('button', { name: 'Continue with Google' })).toBeInTheDocument()
+    expect(within(main()).getByRole('button', { name: 'Continue with Google' })).toBeInTheDocument()
+    // No other sign-in: no plain "Sign in", no development sign-in.
+    expect(screen.getAllByRole('button').filter((b) => /sign in/i.test(b.textContent ?? ''))).toHaveLength(0)
     const steps = screen.getByRole('region', { name: 'How it works' })
     expect(steps).toHaveTextContent('Sign in with Google')
     expect(steps).toHaveTextContent('Connect your stream')
-    expect(steps).toHaveTextContent('Set the rules, start playing')
   })
 
-  it('signs in with Google: sends the browser to Google’s consent page', async () => {
+  it.each([
+    ['the header', header],
+    ['the page', main],
+  ])('%s sends the browser to Google’s consent page', async (_where, area) => {
     renderHome()
-    await userEvent.click(await screen.findByRole('button', { name: 'Continue with Google' }))
-    await waitFor(() => expect(redirect.to).toEqual(['https://accounts.google.com/o/oauth2/v2/auth?state=abc']))
+    await screen.findByRole('heading', { level: 1 })
+    await userEvent.click(within(area()).getByRole('button', { name: 'Continue with Google' }))
+    await waitFor(() => expect(redirect.to).toEqual([CONSENT]))
     expect(calls).toContain('POST /api/auth/google')
-    expect(calls).not.toContain('POST /api/auth/dev-login')
-  })
-
-  it('the header’s Sign in uses Google too', async () => {
-    renderHome()
-    await userEvent.click(await screen.findByRole('button', { name: 'Sign in' }))
-    await waitFor(() => expect(redirect.to).toHaveLength(1))
+    expect(calls.some((c) => c.includes('dev-login'))).toBe(false)
   })
 
   it('never opens a sign-in address that is not Google’s', async () => {
     routes['POST /api/auth/google'] = json(200, { redirectUrl: 'https://evil.example/login' })
     renderHome()
-    await userEvent.click(await screen.findByRole('button', { name: 'Continue with Google' }))
+    await userEvent.click(within(main()).getByRole('button', { name: 'Continue with Google' }))
     expect(await screen.findByRole('status')).toHaveTextContent('not Google’s')
     expect(redirect.to).toEqual([])
-  })
-
-  it('offers the development sign-in separately, which lands on your sessions', async () => {
-    routes['GET /api/sessions'] = json(200, { sessions: [] })
-    renderHome()
-    await userEvent.click(await screen.findByRole('button', { name: 'Sign in without Google (development)' }))
-    expect(await screen.findByRole('heading', { level: 1, name: 'Your sessions' })).toBeInTheDocument()
-    expect(calls).toContain('POST /api/auth/dev-login')
-    expect(redirect.to).toEqual([])
-  })
-
-  it('does not offer the development sign-in in a build without it', async () => {
-    flags.devLogin = false
-    renderHome()
-    await screen.findByRole('button', { name: 'Continue with Google' })
-    expect(screen.queryByRole('button', { name: /without Google/ })).not.toBeInTheDocument()
-  })
-
-  it('opens the setup flow straight away when already signed in', async () => {
-    routes['GET /api/auth/me'] = json(200, { user: USER })
-    renderHome()
-    await userEvent.click(await screen.findByRole('button', { name: 'Start a session' }))
-    expect(await screen.findByRole('heading', { name: 'Start a new session' })).toBeInTheDocument()
-    expect(calls).not.toContain('POST /api/auth/google')
-    expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /without Google/ })).not.toBeInTheDocument()
-  })
-
-  it('offers your sessions in the header when signed in', async () => {
-    routes['GET /api/auth/me'] = json(200, { user: USER })
-    routes['GET /api/sessions'] = json(200, { sessions: [] })
-    renderHome()
-    await userEvent.click(await screen.findByRole('button', { name: 'Your sessions' }))
-    expect(await screen.findByRole('heading', { level: 1, name: 'Your sessions' })).toBeInTheDocument()
   })
 
   it('says so when Google sign-in is not set up on the server, instead of doing nothing', async () => {
     routes['POST /api/auth/google'] = json(503, { message: 'Google sign-in is not configured on this server' })
     renderHome()
-    await userEvent.click(await screen.findByRole('button', { name: 'Continue with Google' }))
+    await userEvent.click(within(header()).getByRole('button', { name: 'Continue with Google' }))
     expect(await screen.findByRole('status')).toHaveTextContent('Google sign-in is not available on this server yet.')
     expect(redirect.to).toEqual([])
+  })
+
+  it('when signed in, offers your sessions in the header and a new session on the page', async () => {
+    routes['GET /api/auth/me'] = json(200, { user: USER })
+    routes['GET /api/sessions'] = json(200, { sessions: [] })
+    renderHome()
+    expect(await within(header()).findByRole('button', { name: 'Your sessions' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Continue with Google' })).not.toBeInTheDocument()
+    await userEvent.click(within(main()).getByRole('button', { name: 'Start a session' }))
+    expect(await screen.findByRole('heading', { name: 'Start a new session' })).toBeInTheDocument()
+    expect(calls).not.toContain('POST /api/auth/google')
   })
 })
