@@ -1509,3 +1509,45 @@ docker build -f Dockerfile.web -t crowdchess-web-prodcheck .   # default build: 
 - **Docker:** the compose image has the development button. The default image has none and does have Google sign-in. `/oauth/google` is served by nginx.
 ### Learnings
 - The first e2e run hit "Too many requests": the production `auth` limit (20/min) applies to the harness too, and every browser test signs in from 127.0.0.1. The harness now raises it, as `rest.test.ts` already does.
+
+## Task H9: Lichess verification API
+### Steps
+- **`packages/adapters/lichess/src/oauth.ts` (new):**
+  - `createPkce()` and `pkceChallenge(verifier)`, where the challenge is BASE64URL(SHA-256).
+  - `LichessOAuth.authorizationUrl({ state, challenge, username? })` builds the consent URL with `response_type=code`, `client_id`, `redirect_uri`, `code_challenge_method=S256` and no scope.
+  - `LichessOAuth.verifyAccount(code, verifier)` exchanges the code at `POST /api/token`, reads `GET /api/account` with that token, and always revokes it with `DELETE /api/token`. Errors never contain the code or the verifier.
+- **Mock Lichess:**
+  - `issueOAuthCode({ username, challenge, redirectUri })`.
+  - `POST /api/token` checks the PKCE verifier against the challenge, plus the redirect URI and client id.
+  - A user token answers `/api/account` and `DELETE /api/token`; anything else gets 403.
+  - `revokedTokens` and `activeUserTokens` let tests check revocation.
+- **`apps/api/src/lichess/lichess-verification.service.ts` (new):**
+  - `start(userId)` stores `{ userId, verifier }` in Redis under a random state for 10 minutes. It returns the consent URL, with the current username as a hint.
+  - `complete(userId, code, state)` consumes the state, which must be this user's. It verifies the account and refuses the bot's own account. It saves `lichessUserId` (lowercase), `lichessUsername` and `lichessVerifiedAt`, and audits `lichess.verified`.
+  - A refusal from Lichess returns 400; Lichess being down returns 503. If `LICHESS_REDIRECT_URI` isn't set, the service is off (503).
+- **Routes**, both guarded and on the `auth` rate limit: `POST /api/lichess/verify` and `GET /api/lichess/verify/callback`.
+- **Contracts:** `LichessVerifyResponseSchema`, `LichessVerifyCallbackQuerySchema`.
+- **Config:**
+  - Compose and `.env.example` gain `LICHESS_REDIRECT_URI`, `GOOGLE_SIGNIN_REDIRECT_URI` and an optional `LICHESS_OAUTH_CLIENT_ID`.
+  - The harness gains `LICHESS_REDIRECT_URI` and `POST /control/lichess/oauth-code`.
+  - Both redirect URIs were added to the local `.env` (git-ignored, not secrets).
+### Commands
+```
+cd packages/adapters/lichess && pnpm build && pnpm test
+cd apps/api && pnpm build && pnpm vitest run src/__tests__/lichess-verification.test.ts
+harness + curl: dev-login → POST /api/lichess/verify → POST /control/lichess/oauth-code {challenge from the URL} → GET /api/lichess/verify/callback → /api/auth/me
+pnpm turbo build test && pnpm e2e
+```
+### Verified
+- **Adapter (58 tests):** the PKCE challenge matches RFC 7636's example. The consent URL has the right parameters. Verification returns the account and revokes the token. A wrong verifier, a reused code or a different redirect is refused, and the code never appears in the error.
+- **API (8 tests):**
+  - PKCE is used and no scope is requested.
+  - The verified account is stored and returned by `/me`.
+  - No Lichess token stays active.
+  - Verifying again sends the username hint, and can switch to another account.
+  - A reused state, an unknown state, or another user's state is refused and audited.
+  - A bad code changes nothing.
+  - The bot's own account is refused.
+  - Signing in is required, and the service is off without `LICHESS_REDIRECT_URI`.
+- **Demo:** through the harness, `/me` showed `lichessUsername: "Demo_Streamer"`.
+- **Full run:** `pnpm turbo build test` passes 22/22 (API 210). `pnpm e2e` passes 22/22.

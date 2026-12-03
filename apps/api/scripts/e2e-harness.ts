@@ -14,6 +14,7 @@
 //   POST /control/youtube/code          { identity? } a one-time authorization code, as Google would issue
 //                                       (with identity: a sign-in as that Google account)
 //   POST /control/youtube/say           { text, viewer, id? }
+//   POST /control/lichess/oauth-code    { username, challenge, redirectUri? } a Lichess OAuth code, as after consent
 //   POST /control/lichess/fail          { count, status, path? }  the next requests to Lichess fail (path: a regex source)
 //   POST /control/lichess/drop          close every open Lichess stream, as a network drop would
 //   POST /control/youtube/fail          { count, status, path? }  the next YouTube API requests fail
@@ -85,6 +86,7 @@ const config = loadConfig({
   YOUTUBE_CLIENT_SECRET: youtube.clientSecret,
   YOUTUBE_REDIRECT_URI: `http://localhost:${WEB_PORT}/oauth/youtube`,
   GOOGLE_SIGNIN_REDIRECT_URI: `http://localhost:${WEB_PORT}/oauth/google`,
+  LICHESS_REDIRECT_URI: `http://localhost:${WEB_PORT}/oauth/lichess`,
   YOUTUBE_API_BASE_URL: youtube.url,
   YOUTUBE_TOKEN_URL: youtube.tokenUrl,
 })
@@ -189,6 +191,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         return send(200, { ok: true })
       }
 
+      case 'POST /control/lichess/oauth-code': {
+        // What Lichess does when `username` approves the consent page carrying `challenge`.
+        const { username = 'e2e_streamer', challenge, redirectUri } = await readJson(req)
+        return send(200, { code: lichess.issueOAuthCode({ username, challenge, redirectUri }) })
+      }
       case 'POST /control/lichess/fail': {
         const { count = 1, status = 503, path } = await readJson(req)
         lichess.failNext(count, status, path ? { path: new RegExp(path) } : {})

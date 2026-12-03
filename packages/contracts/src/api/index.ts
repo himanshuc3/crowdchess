@@ -30,6 +30,17 @@ export type GoogleSignInCallbackQuery = z.infer<typeof GoogleSignInCallbackQuery
 /** The callback answers with the signed-in user (and the session cookie). */
 export const GoogleSignInCallbackResponseSchema = MeResponseSchema
 
+// ─── POST /api/lichess/verify → GET /api/lichess/verify/callback ───
+
+export const LichessVerifyResponseSchema = z.object({ redirectUrl: z.string().url() })
+export type LichessVerifyResponse = z.infer<typeof LichessVerifyResponseSchema>
+
+export const LichessVerifyCallbackQuerySchema = GoogleSignInCallbackQuerySchema
+export type LichessVerifyCallbackQuery = z.infer<typeof LichessVerifyCallbackQuerySchema>
+
+/** The callback answers with the user, now with the verified `lichessUsername`. */
+export const LichessVerifyCallbackResponseSchema = MeResponseSchema
+
 // ─── Broadcast (YouTube) ───
 
 export const BroadcastSchema = z.object({

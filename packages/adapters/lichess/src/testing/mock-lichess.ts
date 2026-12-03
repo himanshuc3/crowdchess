@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
@@ -46,6 +47,10 @@ export class MockLichess {
   /** Which colour the bot gets in games created by accepting a challenge. */
   botColorOnAccept: 'white' | 'black' = 'black'
 
+  /** User OAuth tokens that were revoked (`DELETE /api/token`), in order. */
+  readonly revokedTokens: string[] = []
+  private readonly oauthCodes = new Map<string, { username: string; challenge: string; redirectUri?: string }>()
+  private readonly userTokens = new Map<string, string>() // token -> username
   private readonly challenges = new Map<string, MockChallenge>()
   private readonly eventStreams = new Set<ServerResponse>()
   private readonly failures: { status: number; headers?: Record<string, string>; path?: RegExp }[] = []
@@ -74,6 +79,21 @@ export class MockLichess {
   }
 
   // ─── Test controls ───
+
+  /**
+   * What Lichess does when `username` approves the consent page: a one-time code for the
+   * `code_challenge` (and `redirect_uri`, if given) that the consent URL carried.
+   */
+  issueOAuthCode(input: { username: string; challenge: string; redirectUri?: string }): string {
+    const code = `liu_${randomBytes(6).toString('hex')}`
+    this.oauthCodes.set(code, input)
+    return code
+  }
+
+  /** User OAuth tokens still valid (issued and not revoked). */
+  get activeUserTokens(): number {
+    return this.userTokens.size
+  }
 
   /** Makes the next `count` matching requests answer with `status` instead of working. */
   failNext(count: number, status: number, options: { headers?: Record<string, string>; path?: RegExp } = {}): void {
@@ -225,11 +245,41 @@ export class MockLichess {
     for (const res of game.streams) res.write(`${JSON.stringify(this.stateOf(game))}\n`)
   }
 
+  private async handleTokenExchange(req: IncomingMessage, reply: (status: number, body?: unknown) => void): Promise<void> {
+    let body = ''
+    for await (const chunk of req) body += chunk
+    const p = new URLSearchParams(body)
+    const grant = this.oauthCodes.get(p.get('code') ?? '')
+    if (p.get('grant_type') !== 'authorization_code' || !grant) return reply(400, { error: 'invalid_grant' })
+    this.oauthCodes.delete(p.get('code')!)
+    // PKCE: the verifier must hash to the challenge the consent was given for.
+    if (createHash('sha256').update(p.get('code_verifier') ?? '').digest('base64url') !== grant.challenge) return reply(400, { error: 'invalid_grant' })
+    if (grant.redirectUri && p.get('redirect_uri') !== grant.redirectUri) return reply(400, { error: 'invalid_grant' })
+    if (!p.get('client_id')) return reply(400, { error: 'invalid_client' })
+    const token = `lio_${randomBytes(8).toString('hex')}`
+    this.userTokens.set(token, grant.username)
+    return reply(200, { token_type: 'Bearer', access_token: token, expires_in: 31_536_000 })
+  }
+
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const path = (req.url ?? '').split('?')[0]
     const reply = (status: number, body: unknown = { ok: true }, headers: Record<string, string> = {}) => {
       res.writeHead(status, { 'Content-Type': 'application/json', ...headers })
       res.end(JSON.stringify(body))
+    }
+
+    // OAuth for people (not the bot): the token endpoint, revoking, and the account a user token belongs to.
+    if (req.method === 'POST' && path === '/api/token') return this.handleTokenExchange(req, reply)
+    const bearer = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : undefined
+    const user = bearer ? this.userTokens.get(bearer) : undefined
+    if (user) {
+      if (req.method === 'DELETE' && path === '/api/token') {
+        this.userTokens.delete(bearer!)
+        this.revokedTokens.push(bearer!)
+        return reply(204, {})
+      }
+      if (req.method === 'GET' && path === '/api/account') return reply(200, { id: user.toLowerCase(), username: user })
+      return reply(403, { error: 'Missing scope' })
     }
 
     if (req.headers.authorization !== `Bearer ${this.token}`) return reply(401, { error: 'No such token' })

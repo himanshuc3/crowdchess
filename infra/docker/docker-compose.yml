@@ -80,6 +80,9 @@ services:
       YOUTUBE_CLIENT_ID: ${YOUTUBE_CLIENT_ID:-}
       YOUTUBE_CLIENT_SECRET: ${YOUTUBE_CLIENT_SECRET:-}
       YOUTUBE_REDIRECT_URI: ${YOUTUBE_REDIRECT_URI:-http://localhost:3000/oauth/youtube}
+      GOOGLE_SIGNIN_REDIRECT_URI: ${GOOGLE_SIGNIN_REDIRECT_URI:-http://localhost:3000/oauth/google}
+      LICHESS_REDIRECT_URI: ${LICHESS_REDIRECT_URI:-http://localhost:3000/oauth/lichess}
+      LICHESS_OAUTH_CLIENT_ID: ${LICHESS_OAUTH_CLIENT_ID:-}
     ports:
       - '127.0.0.1:3001:3001'
     networks:
