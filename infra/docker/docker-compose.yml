@@ -89,6 +89,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.web
+      # Shows the development sign-in next to Google sign-in. Set VITE_DEV_LOGIN=false for production.
+      args:
+        VITE_DEV_LOGIN: ${VITE_DEV_LOGIN:-true}
     restart: unless-stopped
     depends_on:
       api: { condition: service_healthy }
@@ -133,6 +136,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.web
+      args:
+        VITE_DEV_LOGIN: 'true' # the browser tests sign in with it
     depends_on:
       e2e-harness: { condition: service_healthy }
     environment:

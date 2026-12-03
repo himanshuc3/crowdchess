@@ -14,9 +14,10 @@ COPY apps/web apps/web
 COPY packages/chess packages/chess
 COPY packages/contracts packages/contracts
 COPY packages/modes packages/modes
-# Real streamer sign-in is not built yet, so the image shows the development sign-in button by default.
-# The API refuses it when NODE_ENV=production. Build with --build-arg VITE_DEV_LOGIN=false to hide it.
-ARG VITE_DEV_LOGIN=true
+# Streamers sign in with Google. The development sign-in button is left out unless the image is built
+# with --build-arg VITE_DEV_LOGIN=true (docker compose does that for local development); the API refuses
+# it anyway unless ALLOW_DEV_LOGIN=true and NODE_ENV is not production.
+ARG VITE_DEV_LOGIN=false
 ENV VITE_DEV_LOGIN=$VITE_DEV_LOGIN
 RUN pnpm --filter @crowdchess/web build
 

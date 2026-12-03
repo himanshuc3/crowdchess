@@ -1,5 +1,6 @@
 import {
   ConnectYouTubeResponseSchema,
+  GoogleSignInResponseSchema,
   MeResponseSchema,
   CreateSessionResponseSchema,
   GetSessionResponseSchema,
@@ -85,6 +86,11 @@ export function createApiClient({ baseUrl = '', fetch: fetchImpl }: ApiClientOpt
     /** Development sign-in; the server refuses it in production. */
     devLogin: (displayName: string) =>
       request('/api/auth/dev-login', MeResponseSchema.extend({ token: z.string() }), json({ displayName })).then((r) => r.user),
+    /** Starts Google sign-in; returns Google's consent address to send the browser to. */
+    googleSignIn: () => request('/api/auth/google', GoogleSignInResponseSchema, { method: 'POST' }).then((r) => r.redirectUrl),
+    /** Finishes Google sign-in with the `code` and `state` Google put in the redirect. */
+    googleSignInCallback: (code: string, state: string) =>
+      request(`/api/auth/google/callback?${new URLSearchParams({ code, state })}`, MeResponseSchema).then((r) => r.user),
     /** Ends the browser session. */
     logout: () => request('/api/auth/logout', z.object({ ok: z.literal(true) }), { method: 'POST' }).then(() => undefined),
     /** The Lichess account to challenge; null when the server has no bot. */

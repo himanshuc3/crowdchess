@@ -93,6 +93,9 @@ const app = await createApp({
   logLevel: 'warn',
   eventChannel: `e2e:events:${randomBytes(4).toString('hex')}`,
   corsOrigins: [`http://localhost:${WEB_PORT}`],
+  // Every browser test signs in (and Google sign-in is two calls), all from one address within a
+  // minute: the production sign-in limit (20 a minute) would refuse them.
+  rateLimits: { auth: { limit: 1000, windowMs: 60_000 } },
   // Quick give-up and retry timings, so the outage scenarios play out in seconds.
   orchestrator: {
     retryDelayMs: 300,

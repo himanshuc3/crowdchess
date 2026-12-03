@@ -35,7 +35,7 @@ test('a session set up through the wizard is stored with its stream’s title an
 test('the review shows the setup back, editing keeps what was entered, and the stepper follows along', async ({ page }) => {
   await approveGoogleConsent(page)
   await page.goto('/')
-  await page.getByRole('button', { name: 'Continue with Google' }).click()
+  await page.getByRole('button', { name: 'Sign in without Google (development)' }).click()
   await page.getByRole('link', { name: 'Start a new session' }).click()
   const step = () => page.getByRole('list', { name: 'Progress' }).getByRole('listitem').and(page.locator('[aria-current="step"]'))
 
@@ -71,7 +71,7 @@ test('the review shows the setup back, editing keeps what was entered, and the s
 
 test('a session can be started without a stream, and then has no title and no chat', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Continue with Google' }).click()
+  await page.getByRole('button', { name: 'Sign in without Google (development)' }).click()
   await page.getByRole('link', { name: 'Start a new session' }).click()
   await page.getByRole('button', { name: 'Continue without a stream' }).click()
   await page.getByLabel('Your Lichess username').fill('no_stream')

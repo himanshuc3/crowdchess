@@ -40,6 +40,23 @@ export function useDevLogin() {
   })
 }
 
+/** Starts Google sign-in: asks the API for Google's consent address. The caller sends the browser there. */
+export function useGoogleSignIn() {
+  return useMutation({ mutationFn: () => api.googleSignIn() })
+}
+
+/** Finishes Google sign-in (on the page Google returns to). */
+export function useGoogleSignInCallback() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ code, state }: { code: string; state: string }) => api.googleSignInCallback(code, state),
+    onSuccess: (user) => {
+      client.setQueryData(queryKeys.me, user)
+      void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'me' })
+    },
+  })
+}
+
 /** Signs out, and forgets everything that belonged to the signed-in streamer. */
 export function useLogout() {
   const client = useQueryClient()

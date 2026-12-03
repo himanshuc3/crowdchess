@@ -1460,3 +1460,52 @@ pnpm turbo build test && pnpm e2e
 - **Full run:** `pnpm turbo build test` passes 22/22 (API 202). `pnpm e2e` passes 19/19.
 ### Deviation from the plan
 - **Sign-in state cookie:** the plan used only the Redis state. A state alone can't tell whose browser finishes the sign-in, so the `cc_signin` cookie was added against login CSRF.
+
+## Task H8: Google sign-in in the web app
+### Steps
+- **API client and hooks:**
+  - `apps/web/src/api/client.ts`: `googleSignIn()` and `googleSignInCallback(code, state)`, using the shared contract schemas.
+  - `hooks/useApi.ts`: `useGoogleSignIn()` and `useGoogleSignInCallback()`. The callback hook stores the signed-in user and refetches everything else.
+- **Home page** (`pages/HomePage.tsx`):
+  - "Continue with Google" and the header's "Sign in" both start Google sign-in.
+  - The browser is sent only to `https://accounts.google.com`; any other address is refused with a message.
+  - A 503 shows "Google sign-in is not available on this server yet."
+  - The development sign-in is a separate button, "Sign in without Google (development)", shown only when `DEV_LOGIN_ENABLED`.
+- **Shared OAuth return component** (`pages/OAuthReturn.tsx`, new): the provider-return page logic. It exchanges the code once (safe under StrictMode) and handles cancel, incomplete address and refusal.
+  - `OAuthCallbackPage` (YouTube) uses it, with the same texts as before.
+  - The new `GoogleSignInCallbackPage` at `/oauth/google` uses it and lands on `/sessions`.
+  - The spinner respects `prefers-reduced-motion`.
+- **Redirects:** `lib/redirect.ts`, so tests can check redirects without jsdom navigating.
+- **Docker:**
+  - `Dockerfile.web`: `VITE_DEV_LOGIN` now defaults to `false`.
+  - Compose passes `VITE_DEV_LOGIN=${VITE_DEV_LOGIN:-true}` for the `web` service and `true` for `web-e2e`.
+- **E2E:**
+  - `support.ts`: `approveGoogleConsent(page, { identity })` answers a consent that asks for `openid` as a sign-in by that Google account. The default is `E2E_GOOGLE_ACCOUNT`.
+  - The existing specs click the development button. `'Sign in'` locators are now `exact`, since Playwright matches substrings.
+  - New `signin.spec.ts`.
+  - The harness raises its `auth` rate limit, because every browser test signs in from one address.
+### Commands
+```
+cd apps/web && pnpm exec tsc --noEmit -p . && pnpm vitest run src/pages
+pnpm --filter @crowdchess/e2e exec playwright test tests/signin.spec.ts tests/sessions.spec.ts tests/setup.spec.ts
+pnpm turbo build test && pnpm e2e
+docker compose up -d --build web                 # dev button in the bundle (1 file)
+docker build -f Dockerfile.web -t crowdchess-web-prodcheck .   # default build: no dev button (0), Google sign-in present (1)
+```
+### Verified
+- **Web unit tests (326):**
+  - The home page redirects to Google, from both the main button and the header button.
+  - It refuses a non-Google address.
+  - The development button exists only when enabled and signs in without Google.
+  - A 503 shows "not available".
+  - The callback page exchanges the code once under StrictMode, stores the user and opens the sessions. It explains a cancel and an incomplete address, and shows the API's refusal reason.
+  - The YouTube callback tests are unchanged and still pass.
+- **E2E (22, 3 of them new):**
+  - Google sign-in shows the account's name and the channel is already connected in setup.
+  - A session is created; after signing out and back in, the same session is there.
+  - A second Google account doesn't see the first one's sessions.
+  - Cancelling on Google's page leaves you signed out, with a way back.
+- **Full run:** `pnpm turbo build test` passes 22/22.
+- **Docker:** the compose image has the development button. The default image has none and does have Google sign-in. `/oauth/google` is served by nginx.
+### Learnings
+- The first e2e run hit "Too many requests": the production `auth` limit (20/min) applies to the harness too, and every browser test signs in from 127.0.0.1. The harness now raises it, as `rest.test.ts` already does.

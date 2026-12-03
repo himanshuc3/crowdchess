@@ -53,15 +53,26 @@ export interface Transition {
  * Google would after the user approves: send it back to the app's redirect address with a real
  * one-time code (from the mock) and the `state` the app asked for.
  */
-export async function approveGoogleConsent(page: Page) {
+export async function approveGoogleConsent(page: Page, { identity = E2E_GOOGLE_ACCOUNT }: { identity?: GoogleAccount } = {}) {
   await page.route('https://accounts.google.com/**', async (route) => {
     const url = new URL(route.request().url())
     const state = url.searchParams.get('state')!
     const redirect = url.searchParams.get('redirect_uri')!
-    const { code } = await control.post<{ code: string }>('/youtube/code')
+    // A consent that asks who the user is (`openid`) is a sign-in: Google then says which account it was.
+    const signIn = (url.searchParams.get('scope') ?? '').split(' ').includes('openid')
+    const { code } = await control.post<{ code: string }>('/youtube/code', signIn ? { identity } : {})
     await route.fulfill({ status: 302, headers: { location: `${redirect}?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}` } })
   })
 }
+
+export interface GoogleAccount {
+  sub: string
+  email?: string
+  name?: string
+}
+
+/** The Google account the tests sign in with, unless a test says otherwise. */
+export const E2E_GOOGLE_ACCOUNT: GoogleAccount = { sub: 'e2e-google-streamer', email: 'streamer@example.com', name: 'E2E Streamer' }
 
 export interface SetupOptions {
   /** The mode's name as it reads on the form. Democracy by default. */
@@ -80,9 +91,9 @@ export interface SetupOptions {
 export async function setUpSession(page: Page, { mode = 'Democracy', onModeStep, username = 'e2e_streamer', roundSeconds = 6, graceSeconds = 1 }: SetupOptions = {}): Promise<string> {
   await approveGoogleConsent(page)
 
-  // Sign in from the home page (the development sign-in in this build), then start a session from the list.
+  // Sign in from the home page (the development sign-in), then start a session from the list.
   await page.goto('/')
-  await page.getByRole('button', { name: 'Continue with Google' }).click()
+  await page.getByRole('button', { name: 'Sign in without Google (development)' }).click()
   await expect(page).toHaveURL(/\/sessions$/)
   await expect(page.getByTestId('account')).toBeVisible()
   await page.getByRole('link', { name: 'Start a new session' }).click()

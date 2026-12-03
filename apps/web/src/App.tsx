@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Route, Routes } from 'react-router-dom'
 import { NbLayout } from './components/NbLayout'
 import { DashboardPage } from './pages/DashboardPage'
+import { GoogleSignInCallbackPage } from './pages/GoogleSignInCallbackPage'
 import { HomePage } from './pages/HomePage'
 import { NotFoundPage } from './pages/NotFoundPage'
 import { OAuthCallbackPage } from './pages/OAuthCallbackPage'
@@ -24,6 +25,7 @@ export function App({ queryClient }: { queryClient?: QueryClient }) {
             <Route path="sessions" element={<SessionsPage />} />
             <Route path="setup" element={<SetupPage />} />
             <Route path="oauth/youtube" element={<OAuthCallbackPage />} />
+            <Route path="oauth/google" element={<GoogleSignInCallbackPage />} />
             <Route path="dashboard/:sessionId" element={<DashboardPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Route>
