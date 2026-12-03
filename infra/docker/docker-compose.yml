@@ -24,7 +24,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: crowdchess
-      POSTGRES_PASSWORD: crowdchess
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-crowdchess} # production: set in .env.prod
       POSTGRES_DB: crowdchess
     ports:
       - '127.0.0.1:${POSTGRES_PORT:-5432}:5432'
@@ -66,7 +66,7 @@ services:
     environment: &api-env
       NODE_ENV: ${CROWDCHESS_ENV:-development}
       PORT: 3001
-      DATABASE_URL: postgresql://crowdchess:crowdchess@postgres:5432/crowdchess
+      DATABASE_URL: postgresql://crowdchess:${POSTGRES_PASSWORD:-crowdchess}@postgres:5432/crowdchess
       REDIS_URL: redis://redis:6379
       JWT_SECRET: ${JWT_SECRET:-}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
@@ -115,7 +115,7 @@ services:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
     environment:
-      DATABASE_URL: postgresql://crowdchess:crowdchess@postgres:5432/crowdchess
+      DATABASE_URL: postgresql://crowdchess:${POSTGRES_PASSWORD:-crowdchess}@postgres:5432/crowdchess
       E2E_REDIS_URL: redis://redis:6379/5
       E2E_BIND: 0.0.0.0
     entrypoint: []
@@ -151,5 +151,6 @@ volumes:
   redis-data:
 
 networks:
+  # Named per project (crowdchess_crowdchess for the default project), so two stacks on one machine
+  # (say the dev stack and a production check) never share service names.
   crowdchess:
-    name: crowdchess

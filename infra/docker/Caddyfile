@@ -1,0 +1,21 @@
+# The public entry point in production (docker-compose.prod.yml).
+#
+# Caddy obtains and renews the HTTPS certificate for SITE_DOMAIN by itself (Let's Encrypt; the
+# domain's DNS must point here and ports 80/443 must be open), redirects HTTP to HTTPS, and asks for
+# the shared password before serving anything: pages, API, WebSocket and the OAuth return pages.
+# Google and Lichess send the browser back here, and the browser already holds the password, so
+# sign-in works behind the gate. CrowdChess's own calls to Google and Lichess go out, not in.
+{$SITE_DOMAIN} {
+	encode zstd gzip
+
+	# Everything except the live-update WebSocket asks for the password. Browsers do not reliably send
+	# the password on a WebSocket upgrade, so /ws is left to its own checks: it needs a signed-in session
+	# cookie (which needs Google sign-in, behind this gate) and refuses pages from other sites.
+	@gated not path /ws
+	basic_auth @gated {
+		{$GATE_USER} {$GATE_PASSWORD_HASH}
+	}
+
+	# nginx serves the app and forwards /api and /ws to the API.
+	reverse_proxy web:80
+}

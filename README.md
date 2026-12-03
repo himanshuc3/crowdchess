@@ -111,6 +111,12 @@ Known limitation: if a streamer's channel belongs to a YouTube Brand Account, Go
 of a different identity than the account that signed in. Use **Use a different account** on the setup page
 to connect the right channel.
 
+### Production
+
+One server (AWS Lightsail) runs the same stack plus Caddy for HTTPS and a shared-password gate:
+`./infra/deploy/prod.sh up -d --build`, configured by `.env.prod` (copy `.env.prod.example`). The full
+runbook, from creating the instance to backups, is [docs/DEPLOY.md](./docs/DEPLOY.md).
+
 ### Testing in Docker
 
 The browser suite can run against the containers instead of Vite. The `e2e` profile starts the API wired to

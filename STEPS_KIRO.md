@@ -1662,3 +1662,33 @@ The home page had three sign-in buttons: "Continue with Google", the header's "S
 - **E2E:** `pnpm e2e` passes 24/24, all through Google sign-in against the mock.
 - **Full run:** `pnpm turbo build test` passes 22/22.
 - **Docker:** rebuilt and healthy. The web bundle has no "without Google" text and does have "Continue with Google".
+
+## Deployment setup: Lightsail, Caddy, password gate
+For crowdchess.himanshusb.in on one Lightsail instance in Mumbai (2 GB plan, images built on the server with 2 GB of swap), with a shared password for the judges (user `mikhail_tal`).
+### Steps
+- **`docker-compose.prod.yml`** (new), layered on the base file:
+  - Caddy (`caddy:2-alpine`) publishes ports 80 and 443 and nothing else; every other service's ports are reset to none.
+  - The API runs with `NODE_ENV=production`, `TRUST_PROXY=2` and `ALLOW_DEV_LOGIN=false`.
+  - Named volumes hold Caddy's certificates.
+- **`infra/docker/Caddyfile`** (new): automatic HTTPS for `SITE_DOMAIN` and compression. `basic_auth` covers everything except `/ws`, which has its own checks (session cookie and Origin).
+- **`.env.prod.example`** (new, committed). `.env.prod` is git-ignored, and `.dockerignore` already excluded `.env.*`.
+- **`infra/deploy/prod.sh`** (new): runs Compose with both files and `--env-file .env.prod`.
+- **`infra/deploy/backup.sh`** (new): nightly gzipped `pg_dump`, keeps 14.
+- **Base compose:** `POSTGRES_PASSWORD` is configurable, defaulting to the old value so dev is unchanged. The network is no longer given a fixed name (`name: crowdchess` removed), so two stacks on one machine stay apart.
+- **Docs:** `docs/DEPLOY.md` is the runbook: instance, static IP, firewall, Hostinger A record, swap, Docker, deploy key, `.env.prod`, Google redirect URIs and test users, first start, smoke test, operations, backups, teardown and troubleshooting. The README links to it.
+### Verified
+A local production run under a separate project name, with `SITE_DOMAIN=localhost` (Caddy's local CA), dummy secrets and a throwaway gate password:
+- **Gate:** no password or a wrong one gets 401 on `/`, `/api/health` and `/oauth/google`. The right password gets 200.
+- **HTTPS:** HTTP is redirected to HTTPS with 308.
+- **Production API:** dev-login returns 404. Cookies are `HttpOnly; Secure; SameSite=Lax`, HSTS is set, and the migrations applied.
+- **Network:** only Caddy publishes ports (80/443).
+- **Client address:** with `TRUST_PROXY=2` the rate-limit key is the client's address (172.21.0.1, the host) and not Caddy's or nginx's.
+- **WebSocket:**
+  - In Chrome, with the password, the page loads with both Google buttons. A WebSocket from the page reaches the API and closes with 4401 (no session).
+  - The same origin without a session closes 4401, 8 out of 8 times. Another origin closes 4403.
+- **Backups:** the script kept the newest 2 of 3 with `BACKUP_KEEP=2`. After deleting every user and restoring the newest dump, all three users were back.
+- **Example config:** `./infra/deploy/prod.sh config` validates against `.env.prod.example`.
+- **Full run:** `pnpm turbo build test` passes 22/22, `pnpm e2e` passes 24/24, and the dev stack is back up with its data.
+### Learnings
+- **WebSocket behind the password:** with `basic_auth` on `/ws`, Chrome's WebSocket got 1006 (refused with 401): it did not resend the cached password on the upgrade. `/ws` is therefore exempt from the gate. It still requires a session cookie, which can only come from Google sign-in behind the gate, plus an allowed Origin.
+- **Shared network name:** `networks: crowdchess: name: crowdchess` made the dev stack and the production check share one network. The name `api` then resolved to either stack's API, so the WebSocket randomly hit the dev API, whose `CORS_ORIGINS` differ, and got 4403. Removing the fixed name fixed it. Existing dev containers need one `docker compose up -d --force-recreate` to move to the new network.

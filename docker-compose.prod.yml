@@ -1,0 +1,52 @@
+# Production overrides, layered on top of docker-compose.yml. Use them through the wrapper:
+#
+#   ./infra/deploy/prod.sh up -d --build     (= docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.prod …)
+#
+# What changes compared with the development stack:
+#   - Caddy is the only thing reachable from outside (ports 80 and 443). It gets the HTTPS
+#     certificate for SITE_DOMAIN automatically and asks for the shared password (GATE_USER and
+#     GATE_PASSWORD_HASH) before anything else is served.
+#   - No other port is published: Postgres, Redis, the API and nginx are reachable only inside the
+#     compose network.
+#   - The API runs with NODE_ENV=production (required settings checked at start, Secure cookie) and
+#     trusts two proxy hops (Caddy, then nginx) for client addresses.
+# Settings come from .env.prod (copy .env.prod.example). See docs/DEPLOY.md.
+services:
+  postgres:
+    ports: !reset []
+
+  redis:
+    ports: !reset []
+
+  api:
+    ports: !reset []
+    environment:
+      NODE_ENV: production
+      TRUST_PROXY: 2
+      ALLOW_DEV_LOGIN: 'false'
+
+  web:
+    ports: !reset []
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      web: { condition: service_healthy }
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?set SITE_DOMAIN in .env.prod}
+      GATE_USER: ${GATE_USER:?set GATE_USER in .env.prod}
+      GATE_PASSWORD_HASH: ${GATE_PASSWORD_HASH:?set GATE_PASSWORD_HASH in .env.prod}
+    volumes:
+      - ./infra/docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data # certificates: keep this volume, or Let's Encrypt limits may bite on redeploys
+      - caddy-config:/config
+    networks:
+      - crowdchess
+
+volumes:
+  caddy-data:
+  caddy-config:
