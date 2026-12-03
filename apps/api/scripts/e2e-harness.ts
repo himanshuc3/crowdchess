@@ -11,7 +11,8 @@
 //   POST /control/lichess/challenge     { id, challengerId }
 //   POST /control/lichess/streamer-move { gameId, uci }
 //   POST /control/lichess/finish        { gameId, status, winner }
-//   POST /control/youtube/code          a one-time authorization code, as Google would issue
+//   POST /control/youtube/code          { identity? } a one-time authorization code, as Google would issue
+//                                       (with identity: a sign-in as that Google account)
 //   POST /control/youtube/say           { text, viewer, id? }
 //   POST /control/lichess/fail          { count, status, path? }  the next requests to Lichess fail (path: a regex source)
 //   POST /control/lichess/drop          close every open Lichess stream, as a network drop would
@@ -83,6 +84,7 @@ const config = loadConfig({
   YOUTUBE_CLIENT_ID: youtube.clientId,
   YOUTUBE_CLIENT_SECRET: youtube.clientSecret,
   YOUTUBE_REDIRECT_URI: `http://localhost:${WEB_PORT}/oauth/youtube`,
+  GOOGLE_SIGNIN_REDIRECT_URI: `http://localhost:${WEB_PORT}/oauth/google`,
   YOUTUBE_API_BASE_URL: youtube.url,
   YOUTUBE_TOKEN_URL: youtube.tokenUrl,
 })
@@ -201,8 +203,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         youtube.endChat('chat-live1')
         return send(200, { ok: true })
 
-      case 'POST /control/youtube/code':
-        return send(200, { code: youtube.issueCode() })
+      case 'POST /control/youtube/code': {
+        // With { identity: { sub, email?, name? } } the consent is a Google sign-in as that account.
+        const { identity } = await readJson(req).catch(() => ({}))
+        return send(200, { code: youtube.issueCode(identity ? { identity } : {}) })
+      }
       case 'POST /control/youtube/say': {
         const { text, viewer = 'viewer', id } = await readJson(req)
         youtube.addMessage('chat-live1', { text, authorChannelId: `UC${viewer}`, authorDisplayName: viewer, id })

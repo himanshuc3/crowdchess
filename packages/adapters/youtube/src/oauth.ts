@@ -8,6 +8,8 @@ export interface YoutubeTokens {
   refreshToken: string
   expiresAt: Date
   scopes: string[]
+  /** Present when the consent included `openid`: who signed in. Read it with `parseGoogleIdToken`. */
+  idToken?: string
 }
 
 export interface OAuthOptions {
@@ -34,28 +36,37 @@ export class YoutubeOAuth {
     this.now = options.now ?? Date.now
   }
 
-  /** The consent-screen URL. `state` is the caller's CSRF token. */
-  authorizationUrl(state: string): string {
+  /** The client id Google issued for this application (ID tokens must be addressed to it). */
+  get clientId(): string {
+    return this.options.clientId
+  }
+
+  /**
+   * The consent-screen URL. `state` is the caller's CSRF token. By default it asks for read-only
+   * YouTube access; sign-in passes the identity scopes too. The redirect URI must be the one the
+   * code is later exchanged with.
+   */
+  authorizationUrl(state: string, options: { scopes?: readonly string[]; redirectUri?: string; prompt?: string } = {}): string {
     const url = new URL(this.authUrl)
     url.search = new URLSearchParams({
       client_id: this.options.clientId,
-      redirect_uri: this.options.redirectUri,
+      redirect_uri: options.redirectUri ?? this.options.redirectUri,
       response_type: 'code',
-      scope: YOUTUBE_READONLY_SCOPE,
+      scope: (options.scopes ?? [YOUTUBE_READONLY_SCOPE]).join(' '),
       access_type: 'offline',
-      prompt: 'consent', // without this Google omits the refresh token on repeat consents
+      prompt: options.prompt ?? 'consent', // without consent Google omits the refresh token on repeat consents
       include_granted_scopes: 'true',
       state,
     }).toString()
     return url.toString()
   }
 
-  /** Trades the callback `code` for tokens. */
-  async exchangeCode(code: string): Promise<YoutubeTokens> {
+  /** Trades the callback `code` for tokens. `redirectUri` must match the one in the consent URL. */
+  async exchangeCode(code: string, options: { redirectUri?: string } = {}): Promise<YoutubeTokens> {
     const json = await this.post({
       grant_type: 'authorization_code',
       code,
-      redirect_uri: this.options.redirectUri,
+      redirect_uri: options.redirectUri ?? this.options.redirectUri,
     })
     if (typeof json.refresh_token !== 'string') {
       throw new YoutubeAuthError('Google did not return a refresh token; the user must connect again')
@@ -65,6 +76,7 @@ export class YoutubeOAuth {
       refreshToken: json.refresh_token,
       expiresAt: new Date(this.now() + Number(json.expires_in ?? 3600) * 1000),
       scopes: String(json.scope ?? '').split(' ').filter(Boolean),
+      ...(typeof json.id_token === 'string' ? { idToken: json.id_token } : {}),
     }
   }
 

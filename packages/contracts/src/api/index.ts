@@ -19,6 +19,17 @@ export type AuthUser = z.infer<typeof AuthUserSchema>
 export const MeResponseSchema = z.object({ user: AuthUserSchema })
 export type MeResponse = z.infer<typeof MeResponseSchema>
 
+// ─── POST /api/auth/google → GET /api/auth/google/callback ───
+
+export const GoogleSignInResponseSchema = z.object({ redirectUrl: z.string().url() })
+export type GoogleSignInResponse = z.infer<typeof GoogleSignInResponseSchema>
+
+export const GoogleSignInCallbackQuerySchema = z.object({ code: z.string().min(1).max(2048), state: z.string().min(1).max(256) })
+export type GoogleSignInCallbackQuery = z.infer<typeof GoogleSignInCallbackQuerySchema>
+
+/** The callback answers with the signed-in user (and the session cookie). */
+export const GoogleSignInCallbackResponseSchema = MeResponseSchema
+
 // ─── Broadcast (YouTube) ───
 
 export const BroadcastSchema = z.object({

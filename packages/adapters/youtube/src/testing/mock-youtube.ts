@@ -21,6 +21,12 @@ export interface MockChatMessage {
   publishedAt: string
 }
 
+export interface MockGoogleIdentity {
+  sub: string
+  email?: string
+  name?: string
+}
+
 interface MockBroadcast {
   id: string
   title: string
@@ -45,9 +51,12 @@ export class MockYoutube {
   repeatWholeChat = false
   /** Every API request, as `METHOD path?query`. */
   readonly requests: string[] = []
+  /** The `redirect_uri` of each code exchange (Google requires it to match the consent request). */
+  readonly tokenRedirectUris: string[] = []
 
   readonly chats = new Map<string, { messages: MockChatMessage[]; state: 'live' | 'ended' | 'disabled' }>()
-  private readonly codes = new Set<string>()
+  /** code -> the Google account that signed in with it (null: a plain YouTube connection). */
+  private readonly codes = new Map<string, MockGoogleIdentity | null>()
   private readonly refreshTokens = new Set<string>()
   private readonly accessTokens = new Map<string, number>() // token -> expiry ms
   private readonly failures: { status: number; reason?: string; headers?: Record<string, string>; path?: RegExp }[] = []
@@ -84,10 +93,15 @@ export class MockYoutube {
 
   // ─── Test controls ───
 
-  /** A one-time authorization code, as Google would put in the callback URL. */
-  issueCode(): string {
+  /**
+   * A one-time authorization code, as Google would put in the callback URL. With `identity` the
+   * consent counts as a sign-in (`openid email profile` granted): exchanging the code also returns
+   * an ID token for that Google account. It is unsigned, which is fine: our server only reads ID
+   * tokens straight from the token endpoint.
+   */
+  issueCode(options: { identity?: MockGoogleIdentity } = {}): string {
     const code = `code-${randomBytes(6).toString('hex')}`
-    this.codes.add(code)
+    this.codes.set(code, options.identity ?? null)
     return code
   }
 
@@ -237,6 +251,14 @@ export class MockYoutube {
     return apiError(404, 'notFound')
   }
 
+  /** An ID token as Google would return it (minus the signature). */
+  private idToken(identity: MockGoogleIdentity): string {
+    const part = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url')
+    const now = Math.floor(Date.now() / 1000)
+    const claims = { iss: 'https://accounts.google.com', aud: this.clientId, sub: identity.sub, email: identity.email, name: identity.name, iat: now, exp: now + 3600 }
+    return `${part({ alg: 'none', typ: 'JWT' })}.${part(claims)}.mock-signature`
+  }
+
   private async handleToken(req: IncomingMessage, res: ServerResponse, json: (s: number, b: unknown) => void): Promise<void> {
     let body = ''
     for await (const chunk of req) body += chunk
@@ -252,15 +274,20 @@ export class MockYoutube {
     }
     if (p.get('grant_type') === 'authorization_code') {
       const code = p.get('code') ?? ''
-      if (!this.codes.delete(code)) return json(400, { error: 'invalid_grant', error_description: 'Bad Request' })
+      if (!this.codes.has(code)) return json(400, { error: 'invalid_grant', error_description: 'Bad Request' })
+      const identity = this.codes.get(code) ?? null
+      this.codes.delete(code)
+      this.tokenRedirectUris.push(p.get('redirect_uri') ?? '')
       const refresh = `1//${randomBytes(8).toString('hex')}`
       this.refreshTokens.add(refresh)
+      const youtube = 'https://www.googleapis.com/auth/youtube.readonly'
       return json(200, {
         access_token: issue(),
         refresh_token: refresh,
         expires_in: this.accessTtlSeconds,
-        scope: 'https://www.googleapis.com/auth/youtube.readonly',
+        scope: identity ? `openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile ${youtube}` : youtube,
         token_type: 'Bearer',
+        ...(identity ? { id_token: this.idToken(identity) } : {}),
       })
     }
     if (p.get('grant_type') === 'refresh_token') {

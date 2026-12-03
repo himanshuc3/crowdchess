@@ -9,12 +9,17 @@ import {
   UnauthorizedException,
 } from '@nestjs/common'
 import {
+  GOOGLE_SIGNIN_SCOPES,
+  parseGoogleIdToken,
   RefreshingTokenProvider,
+  YOUTUBE_READONLY_SCOPE,
   YoutubeAuthError,
   YoutubeClient,
   YoutubeError,
   YoutubeOAuth,
   YoutubeRateLimitError,
+  type GoogleIdentity,
+  type YoutubeTokens,
 } from '@crowdchess/adapters-youtube'
 import type { Config } from '@crowdchess/config'
 import type { Broadcast, ConnectYouTubeResponse, YouTubeCallbackResponse, YouTubeStatusResponse } from '@crowdchess/contracts'
@@ -26,6 +31,8 @@ import { TokenCipher } from '../security/token-cipher.js'
 
 const STATE_TTL_SECONDS = 10 * 60
 const stateKey = (state: string) => `crowdchess:youtube:oauth-state:${state}`
+// A separate namespace: a state issued for connecting a channel can never finish a sign-in.
+const signInStateKey = (state: string) => `crowdchess:google:signin-state:${state}`
 
 /** YouTube OAuth connection and broadcast listing for a signed-in streamer. */
 @Injectable()
@@ -73,18 +80,88 @@ export class YoutubeService {
 
     try {
       const tokens = await oauth.exchangeCode(code)
-      const channelId = await this.clientFor(oauth, tokens.refreshToken, tokens).getChannelId()
-      const encryptedRefreshToken = cipher.encrypt(tokens.refreshToken)
-      await this.prisma.youtubeConnection.upsert({
-        where: { userId_channelId: { userId, channelId } },
-        create: { userId, channelId, encryptedRefreshToken, scopes: tokens.scopes, status: 'ACTIVE' },
-        update: { encryptedRefreshToken, scopes: tokens.scopes, status: 'ACTIVE' },
-      })
+      const channelId = await this.storeConnection(userId, oauth, cipher, tokens)
       return { success: true, channelId }
     } catch (err) {
       if (err instanceof YoutubeAuthError) throw new BadRequestException('Google rejected the authorization; please try connecting again')
       throw this.translate(err)
     }
+  }
+
+  // ─── Google sign-in (the same Google client, one consent for identity and YouTube) ───
+
+  /**
+   * Starts sign-in: a one-time state (also given to the browser in a cookie by the caller, so a
+   * callback can only finish in the browser that started it) and Google's consent URL asking for
+   * the account (`openid email profile`) and read-only YouTube access together.
+   */
+  async startSignIn(): Promise<{ redirectUrl: string; state: string }> {
+    const { oauth, redirectUri } = this.requireSignIn()
+    const state = randomBytes(24).toString('base64url')
+    await this.redis.client.set(signInStateKey(state), '1', 'EX', STATE_TTL_SECONDS)
+    return { redirectUrl: oauth.authorizationUrl(state, { scopes: [...GOOGLE_SIGNIN_SCOPES, YOUTUBE_READONLY_SCOPE], redirectUri }), state }
+  }
+
+  /**
+   * Finishes sign-in: consumes the state, exchanges the code, and finds or creates the user for
+   * the Google account (`sub`), so the same person always gets the same user back. If the consent
+   * included YouTube access the channel is connected too; if that part fails (no channel, YouTube
+   * down, access unticked) the streamer is still signed in and can connect the channel later.
+   */
+  async completeSignIn(code: string, state: string): Promise<{ id: string; displayName: string; lichessUsername: string | null }> {
+    const { oauth, cipher, redirectUri } = this.requireSignIn()
+    if (!(await this.redis.client.getdel(signInStateKey(state)))) {
+      this.audit.record('oauth.state_invalid', { flow: 'signin', reason: 'unknown or expired' })
+      throw new BadRequestException('Invalid or expired sign-in state; please sign in again')
+    }
+
+    let tokens: YoutubeTokens
+    let identity: GoogleIdentity
+    try {
+      tokens = await oauth.exchangeCode(code, { redirectUri })
+      if (!tokens.idToken) throw new YoutubeAuthError('Google did not say who signed in')
+      identity = parseGoogleIdToken(tokens.idToken, { clientId: oauth.clientId })
+    } catch (err) {
+      if (err instanceof YoutubeAuthError) {
+        this.audit.record('auth.login_failed', { method: 'google', reason: err.message })
+        throw new BadRequestException('Google sign-in did not complete; please try again')
+      }
+      throw this.translate(err)
+    }
+
+    const displayName = (identity.name ?? identity.email?.split('@')[0] ?? 'Streamer').slice(0, 64)
+    const user = await this.prisma.user.upsert({
+      where: { googleSub: identity.sub },
+      create: { googleSub: identity.sub, email: identity.email, displayName },
+      update: { email: identity.email, displayName },
+    })
+
+    if (tokens.scopes.includes(YOUTUBE_READONLY_SCOPE)) {
+      try {
+        await this.storeConnection(user.id, oauth, cipher, tokens)
+      } catch (err) {
+        this.logger.warn(`Signed in, but the YouTube channel could not be connected: ${(err as Error).message}`)
+      }
+    }
+    return { id: user.id, displayName: user.displayName, lichessUsername: user.lichessUsername }
+  }
+
+  /** Finds the channel the tokens give access to and stores the refresh token, encrypted. */
+  private async storeConnection(userId: string, oauth: YoutubeOAuth, cipher: TokenCipher, tokens: YoutubeTokens): Promise<string> {
+    const channelId = await this.clientFor(oauth, tokens.refreshToken, tokens).getChannelId()
+    const encryptedRefreshToken = cipher.encrypt(tokens.refreshToken)
+    await this.prisma.youtubeConnection.upsert({
+      where: { userId_channelId: { userId, channelId } },
+      create: { userId, channelId, encryptedRefreshToken, scopes: tokens.scopes, status: 'ACTIVE' },
+      update: { encryptedRefreshToken, scopes: tokens.scopes, status: 'ACTIVE' },
+    })
+    return channelId
+  }
+
+  private requireSignIn(): { oauth: YoutubeOAuth; cipher: TokenCipher; redirectUri: string } {
+    const redirectUri = this.config.GOOGLE_SIGNIN_REDIRECT_URI
+    if (!this.oauth || !this.cipher || !redirectUri) throw new ServiceUnavailableException('Google sign-in is not configured on this server')
+    return { oauth: this.oauth, cipher: this.cipher, redirectUri }
   }
 
   /**

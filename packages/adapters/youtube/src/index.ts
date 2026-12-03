@@ -4,4 +4,5 @@
 export * from './chat.js'
 export * from './client.js'
 export * from './errors.js'
+export * from './id-token.js'
 export * from './oauth.js'
