@@ -1422,3 +1422,41 @@ docker compose up -d --build api   # entrypoint applies migrations; dev-login th
 - **Docker:** the entrypoint reports "7 migrations found, no pending". Dev-login through nginx returns `lichessUsername`.
 ### Learnings
 - Point `prisma migrate diff` at a separate throwaway database for the shadow, not a `?schema=` on the main one. With a schema parameter it compared the wrong schemas and reported every table as changed.
+
+## Task H7: Google sign-in API
+### Steps
+- **`packages/adapters/youtube`:**
+  - `src/id-token.ts` (new): `GOOGLE_SIGNIN_SCOPES` and `parseGoogleIdToken(idToken, { clientId })`. It checks `iss` (Google), `aud` (our client id), `exp` and `sub`, and returns `{ sub, email, name }`. The signature isn't checked, which Google's docs allow only for a token our server got straight from Google's token endpoint. The doc comment says so.
+  - `oauth.ts`: `authorizationUrl(state, { scopes, redirectUri, prompt })`, `exchangeCode(code, { redirectUri })` (returns `idToken` when present) and a `clientId` getter.
+  - `testing/mock-youtube.ts`: `issueCode({ identity })` makes the token endpoint return the identity scopes and an unsigned test `id_token`. `tokenRedirectUris` records each exchange's `redirect_uri`.
+- **`apps/api/src/youtube/youtube.service.ts`:**
+  - `startSignIn()` stores a one-time Redis state in its own namespace (`crowdchess:google:signin-state:`), so a YouTube-connect state can never finish a sign-in. It returns the consent URL for `openid email profile` plus `youtube.readonly`, with `GOOGLE_SIGNIN_REDIRECT_URI`.
+  - `completeSignIn()` consumes the state, exchanges the code with the same redirect URI and reads the ID token. It upserts the `User` by `googleSub`, keeping the name and email current. It stores the YouTube connection through `storeConnection()`, shared with `completeCallback()`. A YouTube failure there doesn't block sign-in.
+- **`apps/api/src/youtube/google-signin.controller.ts` (new):**
+  - `POST /api/auth/google` returns `{ redirectUrl }` and sets an HttpOnly `cc_signin` cookie holding the state.
+  - `GET /api/auth/google/callback` requires the state to match that cookie (constant-time compare). This stops login CSRF: a link someone else started can't sign a victim into another account. It then sets the session cookie and audits `auth.login` with `method: google`.
+  - Failures are audited as `oauth.state_invalid` or `auth.login_failed` and return 400. With Google not configured, the routes return 503.
+- **Contracts:** `GoogleSignInResponseSchema`, `GoogleSignInCallbackQuerySchema`.
+- **E2E harness:** `GOOGLE_SIGNIN_REDIRECT_URI`, and `POST /control/youtube/code` accepts `{ identity }`.
+### Commands
+```
+cd packages/adapters/youtube && pnpm build && pnpm test
+cd apps/api && pnpm build && pnpm vitest run src/__tests__/google-signin.test.ts
+E2E_API_PORT=3301 E2E_CONTROL_PORT=3302 E2E_WEB_PORT=3300 pnpm --filter @crowdchess/api e2e:harness   # demo, then curl:
+  POST /api/auth/google → POST /control/youtube/code {identity} → GET /api/auth/google/callback (same cookie jar) → /api/auth/me, /api/youtube/status
+pnpm turbo build test && pnpm e2e
+```
+### Verified
+- **Adapter (44 tests):** the consent URL has the identity scopes and the sign-in redirect, and the exchange uses the same redirect. The ID token is rejected for the wrong `aud`, wrong `iss`, expiry, a missing `sub`, or a malformed token.
+- **API (8 tests):**
+  - One consent asks for the account plus YouTube.
+  - Sign-in sets the session cookie and connects the channel.
+  - Signing in again with the same `sub` returns the same user, with the name updated; a different `sub` gets a different user.
+  - Without a name, the user is named after the email.
+  - A reused state, an unknown state, or one from another browser (no `cc_signin` cookie) is refused with no session cookie.
+  - A bad code, or a consent without `openid`, is refused.
+  - The query is validated, and the routes return 503 when Google isn't configured.
+- **Demo against the harness:** the consent URL has the right scopes and redirect. The callback returns the user, and `/me` and `/api/youtube/status` (`connected: true`, the channel) answer with just the cookie.
+- **Full run:** `pnpm turbo build test` passes 22/22 (API 202). `pnpm e2e` passes 19/19.
+### Deviation from the plan
+- **Sign-in state cookie:** the plan used only the Redis state. A state alone can't tell whose browser finishes the sign-in, so the `cc_signin` cookie was added against login CSRF.
