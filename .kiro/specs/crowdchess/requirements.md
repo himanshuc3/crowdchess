@@ -11,7 +11,9 @@ Each requirement carries a **Status** line:
 - **Done**: the capability is implemented and covered by the README and the execution log.
 - **Pending**: the capability is unfinished or not yet built.
 
-All tasks are complete, so every requirement is currently Done. The frontend uses Tailwind v4 with neobrutalism components (Base UI), as stated in README.md. Ant Design is not used.
+The frontend uses Tailwind v4 with neobrutalism components (Base UI), as stated in README.md. Ant Design is not used.
+
+**Correction (hardening work, Tasks H1-H12 in `STEPS_KIRO.md`):** Requirement 23 was earlier marked Done although only the development sign-in existed. It was built afterwards (Google sign-in, Tasks H6-H8) and its criteria below now describe what exists. Requirements 29 and 30 were added for that work. Requirement 28 criterion 2 has been exercised against the mock servers only; the real-service run in `docs/DEV_TEST_PLAN.md` is still to be done by hand.
 
 ## Glossary
 
@@ -370,16 +372,18 @@ All tasks are complete, so every requirement is currently Done. The frontend use
 
 ### Requirement 23: Streamer Authentication
 
-**User Story:** As a Streamer, I want to sign in securely, so that only I control my sessions.
+**User Story:** As a Streamer, I want to sign in securely with my Google account, so that only I control my sessions and I find them again every time.
 
-**Status:** Done
+**Status:** Done (Tasks H6-H8; earlier marked Done before it was built)
 
 #### Acceptance Criteria
 
-1. WHILE `CROWDCHESS_ENV` equals `development`, THE API SHALL provide a development sign-in.
-2. WHEN a request reaches a session control endpoint, THE API SHALL verify that the caller owns the Session and reject other callers.
-3. WHERE `CROWDCHESS_ENV` equals `production`, THE API SHALL authenticate Streamers with a real sign-in mechanism and disable the development sign-in.
-4. IF `CROWDCHESS_ENV` equals `production` and no real sign-in mechanism is available, THEN THE API SHALL reject all sign-in attempts.
+1. WHEN a Streamer chooses to sign in, THE API SHALL send them to Google's consent page for `openid email profile` and read-only YouTube access, with a one-time state.
+2. WHEN Google returns to the Dashboard, THE API SHALL accept the result only if the state is unused, unexpired and matches the cookie set in the same browser, and SHALL then identify the Streamer by the Google account (`sub`), so the same person always gets the same user.
+3. WHEN the consent included YouTube access, THE API SHALL store the YouTube connection in the same step, with the refresh token encrypted.
+4. THE API SHALL issue the session in an HttpOnly, SameSite=Lax cookie that is `Secure` when `NODE_ENV` is `production`.
+5. THE API SHALL offer the development sign-in only WHEN `ALLOW_DEV_LOGIN` is `true` AND `NODE_ENV` is not `production`.
+6. WHEN a request reaches a session control endpoint, THE API SHALL verify that the caller owns the Session and reject other callers.
 
 ### Requirement 24: Security Controls
 
@@ -451,6 +455,36 @@ All tasks are complete, so every requirement is currently Done. The frontend use
 
 #### Acceptance Criteria
 
-1. WHERE `CROWDCHESS_ENV` equals `production`, THE CrowdChess_System SHALL run with a real streamer sign-in as described in Requirement 23.
+1. WHERE `NODE_ENV` equals `production`, THE CrowdChess_System SHALL run with the Google sign-in described in Requirement 23, and SHALL refuse to start unless `JWT_SECRET` and `ENCRYPTION_KEY` (32+ characters each), `LICHESS_BOT_TOKEN`, `LICHESS_REDIRECT_URI`, `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REDIRECT_URI` and `GOOGLE_SIGNIN_REDIRECT_URI` are set, naming the missing ones without their values.
 2. THE CrowdChess_System SHALL have its Lichess and YouTube integrations verified against the real services using the procedure in `docs/DEV_TEST_PLAN.md`.
 3. THE CrowdChess_System SHALL define a deployment target, secret management for `JWT_SECRET`, `ENCRYPTION_KEY`, `LICHESS_BOT_TOKEN`, and `YOUTUBE_CLIENT_SECRET`, and an operations runbook.
+
+### Requirement 29: Lichess Account Verification
+
+**User Story:** As a Streamer, I want to prove which Lichess account is mine, so that nobody else can take over my waiting session by challenging the bot first.
+
+**Status:** Done (Tasks H9-H11)
+
+#### Acceptance Criteria
+
+1. WHEN a Streamer starts verification, THE API SHALL send them to Lichess's consent page with OAuth PKCE (S256), no scope, and a one-time state tied to that Streamer.
+2. WHEN Lichess returns, THE API SHALL accept the result only for the Streamer who started it, read the account with the issued token, revoke the token, and record the account on the Streamer; no Lichess token SHALL be stored.
+3. IF the proved account is the CrowdChess bot's own account, THEN THE API SHALL refuse it.
+4. IF a Streamer without a verified account creates or starts a Session, THEN THE API SHALL refuse with a message saying to verify first.
+5. THE API SHALL record the verified account as the Session's `streamerLichessUsername`, ignoring any value in the request, and SHALL use the account verified at the time the Session starts.
+6. WHEN a challenge arrives, THE Game_Manager SHALL accept it only from the account verified for a waiting Session and SHALL decline all others.
+7. THE Dashboard SHALL ask for verification in the first setup step and SHALL not go on, with or without a stream, until it is done, saying why.
+
+### Requirement 30: Operational Hardening
+
+**User Story:** As an operator, I want the service to stay correct behind a proxy, across restarts and under outages, so that it can run for real streams.
+
+**Status:** Done (Tasks H1-H5)
+
+#### Acceptance Criteria
+
+1. WHERE `TRUST_PROXY` is set, THE API SHALL use the client address forwarded by that many proxies for rate limits and audit, and SHALL ignore forwarded addresses otherwise.
+2. THE Gateway SHALL authenticate only with the session cookie (never a token in the URL) and SHALL refuse an upgrade whose `Origin` is not an allowed dashboard origin, with close code 4403.
+3. WHEN the API restarts, THE Game_Manager SHALL follow the YouTube chat again for every Session in a game or waiting for a challenge before following its game, SHALL finish connecting Sessions left in `CONNECTING_YOUTUBE`, and IF the chat cannot be followed THEN SHALL pause the Session with the reason.
+4. THE Chat_Ingestion_Service SHALL apply its flood limits before any database work.
+5. IF a move cannot be sent to Lichess for transient reasons, THEN THE Game_Manager SHALL retry with growing waits (5 s doubling to 60 s), and after 8 failures in a row SHALL pause the Session with the reason and send the same move when it is resumed.

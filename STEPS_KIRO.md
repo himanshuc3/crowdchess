@@ -1613,3 +1613,36 @@ pnpm turbo build test
 - **Full run:** `pnpm turbo build test` passes 22/22.
 ### Learnings
 - One scripted edit to `setUpSession` silently didn't apply (a blank line in the original text). The e2e failures were timeouts with no failing step named. The Playwright trace's action list showed the step had never run. Check scripted edits with grep afterwards.
+
+## Task H12: Docs, spec and full verification
+### Steps
+- **`README.md`:**
+  - New "Sign-in and accounts" section: Google sign-in with combined YouTube consent, Lichess verification, and one-time setup (Google client with both redirect URIs, Lichess redirect URI, bot token).
+  - The Brand Account limitation.
+  - Production behaviour: required settings, `Secure` cookie (so HTTPS is needed), no development sign-in.
+  - The environment table gains `GOOGLE_SIGNIN_REDIRECT_URI`, `LICHESS_REDIRECT_URI`, `LICHESS_OAUTH_CLIENT_ID`/`LICHESS_OAUTH_URL`, `ALLOW_DEV_LOGIN` and `TRUST_PROXY`, and marks what production requires.
+  - Demo guide and security summary updated.
+- **`docs/ARCHITECTURE.md`:** the sign-in and verification flow, and the route table.
+- **`docs/DEV_TEST_PLAN.md`:** the new redirect URIs, signing in with Google, verifying Lichess, and a rate-limit check that no longer uses dev-login.
+- **`PLAN.md`:** the stack lines now name Tailwind v4 with neobrutalism (Base UI), noting that Ant Design was the original plan. The historical task write-ups are left as they were.
+- **Stale comments:** fixed in `apps/web/src/test/setup.ts` and `styles/neo.css` (Ant Design) and in `Dockerfile.web` (in H8).
+- **`.kiro/specs/crowdchess/`:**
+  - `requirements.md` corrects Requirement 23, which was marked Done before it was built, and rewrites its criteria to match the code.
+  - Requirement 28.1 lists the production-required settings. The introduction notes that 28.2 has only been exercised against mocks.
+  - New Requirement 29 (Lichess verification) and Requirement 30 (operational hardening).
+  - `design.md` updated to match. `tasks.md` gains tasks 11–14, all done; the dependency graph lists the last task.
+### Commands
+```
+pnpm turbo build test --force
+pnpm e2e
+docker compose up -d --build && docker compose ps && curl http://127.0.0.1:3000/api/health
+docker compose --profile e2e up -d --build e2e-harness web-e2e && E2E_EXTERNAL=1 pnpm e2e
+```
+### Verified
+- **Full run:** `pnpm turbo build test --force` passes 22/22 with no cache. Tests: api 214, web 332, game-core 330, lichess 58, youtube 44, chess 49, modes 48, contracts 40, database 18, config 17.
+- **E2E:** `pnpm e2e` passes 24/24 (Vite). `E2E_EXTERNAL=1 pnpm e2e` passes 24/24 against the containers through nginx.
+- **Docker:** all four services are healthy, `/api/health` is ok, and `POST /api/auth/google` through nginx returns 200.
+### Still manual (cannot be automated here)
+- Create the Google OAuth client and consent screen, and register `<dashboard>/oauth/google` and `<dashboard>/oauth/youtube`.
+- Sign in with a real Google account. Verify a real Lichess account. Play a game with real chat (docs/DEV_TEST_PLAN.md L1/L2).
+- Put HTTPS in front of nginx for production. The session cookie is `Secure` there, so plain HTTP can't sign in.

@@ -10,7 +10,7 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-// jsdom lacks these; Ant Design's responsive components expect them.
+// jsdom lacks these; components and libraries that read media queries or element sizes expect them.
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
   value: (query: string) => ({

@@ -68,8 +68,10 @@ One browser-visible origin means the session cookie works for both REST and WebS
 
 - Durable state lives in PostgreSQL/Redis and dashboard events fan out through Redis pub/sub, so multiple API workers can serve REST and WebSocket traffic concurrently.
 - The game loop currently assumes a single process owns each game's Lichess stream; there is no leader election across workers yet.
-- Sign-in uses the development sign-in while `CROWDCHESS_ENV` is `development`; in `production` a real streamer sign-in is used and the development sign-in is disabled (Requirement 23, Done).
-- Lichess/YouTube integration is exercised against mock servers that follow the documented public APIs (`Mock_Harness`) and verified against the real services using `docs/DEV_TEST_PLAN.md` (Requirement 28.2, Done). Deployment target, secret management, and the operations runbook are defined (Requirement 28.3, Done).
+- Streamers sign in with Google; one consent also connects their YouTube channel. The user is keyed by Google `sub`. The development sign-in exists only with `ALLOW_DEV_LOGIN=true` outside production (Requirement 23).
+- Streamers prove their Lichess account with Lichess OAuth (PKCE); the token is revoked at once and never stored. Sessions need a verified account, and the bot accepts a challenge only from it (Requirement 29).
+- Lichess/YouTube integration is exercised against mock servers that follow the documented public APIs (`Mock_Harness`). The real-service run in `docs/DEV_TEST_PLAN.md` is a manual step (Requirement 28.2).
+- Behind a proxy `TRUST_PROXY` gives rate limits the real client address; the WebSocket accepts the cookie only and checks `Origin`; after a restart chat is reattached before games are followed; failed move sends back off and then pause the session (Requirement 30).
 
 ## Components and Interfaces
 
@@ -188,7 +190,9 @@ Built with React + TypeScript + Vite, styled with **Tailwind v4 and neobrutalism
 
 | Method and path | Purpose |
 | --- | --- |
-| `POST /api/auth/dev-login`, `GET /api/auth/me` | Development sign-in (development only); current user (Requirement 23, Done) |
+| `POST /api/auth/google`, `GET /api/auth/google/callback` | Google sign-in; also connects YouTube (Requirement 23) |
+| `POST /api/auth/dev-login`, `GET /api/auth/me` | Development sign-in (`ALLOW_DEV_LOGIN=true`, never in production); current user (Requirement 23) |
+| `POST /api/lichess/verify`, `GET /api/lichess/verify/callback` | Prove the streamer's Lichess account (Requirement 29) |
 | `GET /api/youtube/status`, `POST /api/youtube/connect`, `GET /api/youtube/callback`, `GET /api/youtube/broadcasts` | OAuth flow and broadcast listing |
 | `POST /api/sessions`, `GET /api/sessions`, `GET /api/sessions/:id` | Create, list, and live-detail (resync snapshot) |
 | `POST /api/sessions/:id/start \| pause \| resume \| stop`, `DELETE /api/sessions/:id` | Session controls |

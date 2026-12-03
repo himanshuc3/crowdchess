@@ -3,8 +3,8 @@
  * This file is the single source of truth for the new UI: change a value here and every component
  * follows. There is one theme (dark); nothing switches modes.
  *
- * Tailwind's preflight is not imported, because the screens that still use Ant Design would be
- * restyled by it. The few resets the new screens need are scoped to `.nb-root` below.
+ * Tailwind's preflight is not imported; the few resets the screens need are scoped to `.nb-root`
+ * below, so nothing outside the app's root is restyled.
  */
 @layer theme, base, components, utilities;
 @import 'tailwindcss/theme.css' layer(theme);

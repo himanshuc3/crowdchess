@@ -24,7 +24,7 @@ CrowdChess turns a livestream audience into an active chess opponent. A YouTube 
 From the design document + confirmed technology choices:
 
 - **Backend:** Node.js + TypeScript, NestJS framework (Express platform adapter), `@nestjs/websockets` + `@nestjs/platform-ws` for the real-time gateway
-- **Frontend:** React + TypeScript + Vite, Ant Design v5 with custom theme via `ConfigProvider`
+- **Frontend:** React + TypeScript + Vite, Tailwind v4 with neobrutalism components (Base UI). _(Originally planned as Ant Design v5; replaced during implementation.)_
 - **Monorepo:** Turborepo + pnpm workspaces, shared TypeScript packages
 - **Database:** PostgreSQL with Prisma ORM (schema, migrations, type-safe client)
 - **Cache/Coordination:** Redis (timers, deduplication, pub/sub)
@@ -47,14 +47,14 @@ From the design document + confirmed technology choices:
 
 ## Proposed Solution
 
-The system uses a monorepo with shared TypeScript packages, enabling type reuse across backend and frontend. The backend is a NestJS application organized into modules, with REST controllers and a WebSocket gateway. It orchestrates the session lifecycle, ingests YouTube chat, validates moves with chess.js, applies mode strategies, and submits moves to Lichess via the Bot API. The frontend is a React + Ant Design dashboard that provides streamer setup, live board display, candidate views, and session controls, receiving real-time updates via WebSocket.
+The system uses a monorepo with shared TypeScript packages, enabling type reuse across backend and frontend. The backend is a NestJS application organized into modules, with REST controllers and a WebSocket gateway. It orchestrates the session lifecycle, ingests YouTube chat, validates moves with chess.js, applies mode strategies, and submits moves to Lichess via the Bot API. The frontend is a React + Tailwind v4 / neobrutalism (Base UI) dashboard that provides streamer setup, live board display, candidate views, and session controls, receiving real-time updates via WebSocket.
 
 ### Architecture Diagram
 
 ```mermaid
 graph TB
     subgraph "Frontend (apps/web)"
-        Dashboard[Streamer Dashboard<br/>React + Ant Design v5]
+        Dashboard[Streamer Dashboard<br/>React + Tailwind v4 + neobrutalism]
         Board[Board View<br/>react-chessboard]
         Candidates[Candidates + Support UI]
         Setup[Setup Flow<br/>YouTube OAuth + Mode Config]
@@ -128,7 +128,7 @@ stateDiagram-v2
 ```
 crowdchess/
 ├── apps/
-│   ├── web/                      # React + Vite + Ant Design v5
+│   ├── web/                      # React + Vite + Tailwind v4 + neobrutalism (Base UI)
 │   │   ├── src/{components,pages,hooks,theme}/
 │   │   ├── package.json
 │   │   ├── vite.config.ts

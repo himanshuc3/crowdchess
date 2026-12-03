@@ -67,10 +67,19 @@ Bot API. A dashboard shows the board, the candidates, the countdown and the lead
 ## 1.5 Key flows
 
 ### A. Setting up a session
-1. Streamer opens the dashboard and signs in (development sign-in for now).
-2. *Connect YouTube*: API returns a Google consent URL with a one-time `state` stored in Redis. Google
-   redirects the browser to `/oauth/youtube?code&state`; the page calls the API callback, which checks
-   `state`, exchanges the code, and stores the **encrypted** refresh token.
+1. Streamer signs in with Google: `POST /api/auth/google` stores a one-time `state` in Redis and in an
+   HttpOnly `cc_signin` cookie, and returns a consent URL for `openid email profile` plus
+   `youtube.readonly`. Google redirects to `/oauth/google?code&state`; the page calls
+   `GET /api/auth/google/callback`, which requires the state to match the cookie (no login CSRF),
+   exchanges the code, reads the ID token (`iss`, `aud`, `exp` checked), finds or creates the user by
+   Google `sub`, stores the **encrypted** YouTube refresh token, and sets the session cookie.
+   (Development and tests can use `POST /api/auth/dev-login` instead when `ALLOW_DEV_LOGIN=true`.)
+2. *Verify with Lichess*: `POST /api/lichess/verify` stores `{ userId, PKCE verifier }` under a one-time
+   state and returns Lichess's consent URL. Lichess redirects to `/oauth/lichess?code&state`; the API
+   exchanges the code, reads the account, revokes the token and records `lichessUserId`/`lichessUsername`
+   on the user. Sessions cannot be created or started without it, and the bot accepts a challenge only
+   from that account. (*Connect YouTube* on the setup page reconnects a channel with the YouTube-only
+   consent, `/oauth/youtube`.)
 3. Streamer picks a live/upcoming broadcast that has a chat, chooses a mode and settings, and creates the
    session (`DRAFT`), then presses Start.
 
@@ -262,7 +271,9 @@ code `4403`. Events: `session.updated`, `round.opened`, `round.extended`,
 
 | Method and path | Purpose |
 | --- | --- |
-| `POST /api/auth/dev-login`, `GET /api/auth/me` | development sign-in; current user |
+| `POST /api/auth/google`, `GET /api/auth/google/callback` | Google sign-in (connects YouTube too) |
+| `POST /api/auth/dev-login`, `GET /api/auth/me` | development sign-in (`ALLOW_DEV_LOGIN=true`, never in production); current user |
+| `POST /api/lichess/verify`, `GET /api/lichess/verify/callback` | prove the streamer's Lichess account (OAuth PKCE) |
 | `GET /api/youtube/status`, `POST /api/youtube/connect`, `GET /api/youtube/callback`, `GET /api/youtube/broadcasts` | OAuth and broadcast listing |
 | `POST /api/sessions`, `GET /api/sessions`, `GET /api/sessions/:id` | create, list, live detail (resync snapshot) |
 | `POST /api/sessions/:id/start \| pause \| resume \| stop`, `DELETE /api/sessions/:id` | controls |
@@ -310,7 +321,7 @@ apps/
     ingestion/       chat-ingestion.service.ts, redis-dedup-cache.ts
     sessions/        controller + service for /api/sessions
     youtube/         controller + service for OAuth and broadcasts
-    auth/            token signing, guard, dev-login
+    auth/            token signing, guard, session cookie, dev-login
     gateway/         the /ws WebSocket
     events/          Redis pub/sub EventBus
     game/            module that provides game-core classes to Nest (+ RedisRoundTimer)

@@ -26,6 +26,8 @@ Three levels, each needing more keys than the last. Do them in order; stop where
 | Google Cloud project | console.cloud.google.com | – | With **YouTube Data API v3** enabled. |
 | `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET` | OAuth client of type **Web application** | `.env` | Scope used: `youtube.readonly`. |
 | `YOUTUBE_REDIRECT_URI` | you choose; must match Google exactly | `.env` and the OAuth client | `http://localhost:3000/oauth/youtube` (a page of the dashboard). |
+| `GOOGLE_SIGNIN_REDIRECT_URI` | you choose; must match Google exactly | `.env` and the OAuth client | `http://localhost:3000/oauth/google` (streamer sign-in, same client). |
+| `LICHESS_REDIRECT_URI` | you choose | `.env` | `http://localhost:3000/oauth/lichess`. Lichess needs no registration. |
 | A YouTube channel that can stream | studio.youtube.com | – | Live streaming must be enabled on the channel (first time it can take up to 24 h to activate). |
 | A second Google account (viewer) | any | – | To type in the chat like an audience member. Your own account works for a quick check, but cannot play "audience" and "streamer" distinctly. |
 
@@ -60,7 +62,7 @@ cp .env.example .env
 
 1. In Google Cloud Console create a project and **enable "YouTube Data API v3"** (APIs & Services → Library).
 2. **OAuth consent screen**: User type *External*, status *Testing*. Add the Google account that owns the YouTube channel under **Test users**. (Apps in Testing mode: refresh tokens last 7 days, so reconnect weekly.)
-3. **Credentials → Create credentials → OAuth client ID → Web application.** Add the authorized redirect URI `http://localhost:3000/oauth/youtube`. Copy the client ID and secret into `.env`.
+3. **Credentials → Create credentials → OAuth client ID → Web application.** Add the authorized redirect URIs `http://localhost:3000/oauth/google` and `http://localhost:3000/oauth/youtube`. Copy the client ID and secret into `.env`.
 4. In YouTube Studio create a **live stream → Manage → Schedule stream** (or *Stream now*). Set visibility to **Unlisted** or **Private** for testing. Leave **Live chat enabled**. CrowdChess lists it under "Upcoming" or, once live, "Live". **Unverified:** whether YouTube lets viewers type in (and the API return) chat for a broadcast that has not started. The safe route is to actually go live: no OBS needed, YouTube Studio's *Go live → Webcam* streams straight from the browser (OBS is optional; see the README Q&A). Unlisted is fine for testing.
 5. Open the broadcast's chat in a second browser/profile signed in as the viewer account (for example from the watch page `https://www.youtube.com/watch?v=<broadcast id>`).
 
@@ -78,7 +80,7 @@ pnpm dev                                 # web http://localhost:3000, API http:/
 
 Or everything in containers: `docker compose up -d --build`, then open <http://localhost:3000> (the same keys apply; details in the README).
 
-Sign-in is **Continue with Google** on the home page, which in a development build signs you in as a development user (no Google involved): real streamer sign-in is not built yet. Each development sign-in is a new user, so sessions from an earlier sign-in are not listed.
+Sign in with **Continue with Google** on the home page (the Google account that owns the channel; it must be a test user while the consent screen is in Testing). That also connects the channel. Signing in again is the same streamer, with the same sessions. **Sign in without Google (development)** is still offered in development builds; each development sign-in is a new user. On the setup page, **Verify with Lichess** with your *streamer* Lichess account before going on: only that account's challenge is accepted.
 
 ---
 
@@ -97,7 +99,7 @@ Sign-in is **Continue with Google** on the home page, which in a development bui
 
 Create the session **without choosing a broadcast** (in the wizard use *Continue without a stream*). Rounds then have no audience and last ~1 second: the bot plays its own simple move so you can test the Lichess plumbing.
 
-**Set the session up:** open <http://localhost:3000>, *Continue with Google*, then *Start a new session* → *Continue without a stream* → pick a mode and fill *Your Lichess username* with your streamer account name → *Continue* → *Create and start*.
+**Set the session up:** open <http://localhost:3000>, *Continue with Google*, then *Start a new session* → *Verify with Lichess* (as your streamer account) → *Continue without a stream* → pick a mode → *Continue* → *Create and start*.
 
 **Challenge:** the match screen shows a *Challenge the bot* card with a link; from your streamer Lichess account, it opens `https://lichess.org/?user=<bot name>#friend`, choose **Casual**, **Standard** variant, a time control (e.g. 10+0), and **play White** so the bot is Black. (Which colour the bot has is read from the game, so Black or White both work; the docs assume the audience plays Black.)
 
@@ -157,7 +159,7 @@ Create a session choosing the **live or upcoming broadcast** you made in 2.2 (th
 | --- | --- | --- |
 | T-40 | `curl -i http://localhost:3001/api/sessions` | 401 |
 | T-41 | Sign in as a second user (new private window), request the first user's `/api/sessions/<id>` | 404 |
-| T-42 | `curl -X POST http://localhost:3001/api/auth/dev-login -H 'Content-Type: application/json' -d '{"displayName":"x"}'` 25 times quickly | 429 with `Retry-After` after the 20th |
+| T-42 | `curl -X POST http://localhost:3001/api/auth/google` 25 times quickly | 429 with `Retry-After` after the 20th |
 | T-43 | In `psql`: `SELECT "encryptedRefreshToken" FROM "YoutubeConnection";` | starts with `v2.`, no `1//` Google token in plain |
 | T-44 | Search the API log for your tokens/secrets | none appear; URLs have no `?code=`/`state=` |
 | T-45 | `curl -i -X POST localhost:3001/api/sessions -H 'Origin: https://evil.example' -H 'Cookie: cc_session=<your cookie>' ...` | 403 |

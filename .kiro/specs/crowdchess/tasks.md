@@ -115,6 +115,38 @@ This plan records the whole CrowdChess system. All work is shown as completed (`
 - [x] 10. Final checkpoint - Ensure all tests pass
   - Ensure all tests pass, ask the user if questions arise.
 
+- [x] 11. Production hardening (Tasks H1-H5 in `STEPS_KIRO.md`)
+  - [x] 11.1 Production config checks, `TRUST_PROXY`, `Secure` session cookie in production
+    - _Requirements: 28.1, 30.1, 23.4_
+  - [x] 11.2 WebSocket: cookie-only authentication and `Origin` check (close code 4403)
+    - _Requirements: 30.2_
+  - [x] 11.3 Reattach the YouTube chat after an API restart, or pause with the reason
+    - _Requirements: 30.3_
+  - [x] 11.4 Chat flood limits before database lookups
+    - _Requirements: 30.4_
+  - [x] 11.5 Growing waits for failed move sends, then pause; send on resume
+    - _Requirements: 30.5_
+
+- [x] 12. Real streamer sign-in with Google (Tasks H6-H8)
+  - [x] 12.1 User identity columns and migration; dev-login only with `ALLOW_DEV_LOGIN=true`
+    - _Requirements: 23.5_
+  - [x] 12.2 Google sign-in API: one consent for the account and YouTube, user by Google `sub`, state bound to the browser
+    - _Requirements: 23.1, 23.2, 23.3, 23.4_
+  - [x] 12.3 Google sign-in in the Dashboard (`/oauth/google`), development sign-in as a separate button
+    - _Requirements: 23.1, 23.5_
+
+- [x] 13. Lichess account verification (Tasks H9-H11)
+  - [x] 13.1 Lichess OAuth (PKCE) verification API; token revoked, bot account refused
+    - _Requirements: 29.1, 29.2, 29.3_
+  - [x] 13.2 Sessions need a verified account; only its challenge is accepted
+    - _Requirements: 29.4, 29.5, 29.6_
+  - [x] 13.3 Verification step in the setup wizard (`/oauth/lichess`)
+    - _Requirements: 29.7_
+
+- [x] 14. Docs, spec and full verification (Task H12)
+  - Ensure `pnpm build`, `pnpm test`, `pnpm e2e` and the Docker stack all pass.
+  - _Requirements: 25, 26, 28_
+
 ## Notes
 
 - All tasks are implemented and recorded as completed. Do not redo them.
@@ -127,9 +159,9 @@ This plan records the whole CrowdChess system. All work is shown as completed (`
 ```json
 {
   "waves": [
-    { "id": 0, "tasks": ["10"] }
+    { "id": 0, "tasks": ["14"] }
   ]
 }
 ```
 
-All tasks are complete, so no work remains to schedule. The single wave lists only the final checkpoint to satisfy the format.
+All tasks are complete, so no work remains to schedule. The single wave lists only the last task to satisfy the format.
