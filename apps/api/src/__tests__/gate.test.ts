@@ -57,6 +57,19 @@ describe('the gate page', () => {
     audit.mockRestore()
   })
 
+  it('works from a browser already signed in with Google, whose form post carries `Origin: null`', async () => {
+    // What Chrome sends for a plain form post from a page with Referrer-Policy: no-referrer.
+    const login = await request(app.url).post('/api/auth/dev-login').send({ displayName: 'Signed in' }).expect(200)
+    const session = `cc_session=${login.body.token as string}`
+    const res = await request(app.url).post('/gate').type('form').set('Cookie', session).set('Origin', 'null').send({ username: USER, password: PASSWORD, next: '/sessions' })
+    expect(res.status).toBe(303)
+    expect(res.headers.location).toBe('/sessions')
+    expect(cookieOf(res)).toBeDefined()
+    // Every other state-changing request from that origin is still refused.
+    const elsewhere = await request(app.url).post('/api/sessions').set('Cookie', session).set('Origin', 'null').send({ mode: 'DEMOCRACY' })
+    expect(elsewhere.status).toBe(403)
+  })
+
   it('escapes what it echoes back', async () => {
     const res = await request(app.url).get('/gate').query({ next: '/x"><script>alert(1)</script>' }).expect(200)
     expect(res.text).not.toContain('<script>alert(1)</script>')

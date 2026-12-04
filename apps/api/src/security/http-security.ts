@@ -30,6 +30,10 @@ export function csrfProtection(allowedOrigins: string[], audit: AuditService) {
   return (req: Request, res: Response, next: NextFunction): void => {
     if (SAFE_METHODS.has(req.method) || req.headers.authorization) return next()
     if (!parseCookie(req.headers.cookie, SESSION_COOKIE)) return next() // nothing ambient to abuse
+    // The password gate's form. It does nothing with the session: it only hands out the gate cookie,
+    // and only for the right password, so a forged post gains nothing. It has to be let through
+    // because a plain form post from a page with `Referrer-Policy: no-referrer` carries `Origin: null`.
+    if (req.method === 'POST' && req.path === '/gate') return next()
     const origin = req.headers.origin ?? originOf(req.headers.referer)
     if (origin && allowed.has(origin)) return next()
     audit.record('csrf.blocked', { method: req.method, path: req.path, origin: origin ?? 'none' })

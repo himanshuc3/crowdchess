@@ -1727,3 +1727,16 @@ With Caddy's `basic_auth`, the browser asked for the password again and again: o
   - 39 responses across navigation and a reload had **0** password prompts. The WebSocket reached the API (4401, no session).
   - A new browser lands on the gate.
 - **Full run:** `pnpm turbo build test` passes 22/22 (API 235). `pnpm e2e` passes 24/24.
+
+## Fix: the gate form refused with "Cross-site request refused" (403)
+Reported from the server after entering the gate username and password.
+### Cause
+- **The block:** the API's CSRF check refuses a POST carrying the session cookie unless `Origin` (or `Referer`) is one of the site's own addresses.
+- **The `Origin`:** the gate is a plain HTML form, and the site sends `Referrer-Policy: no-referrer`, so Chrome sends `Origin: null` with no `Referer` for the form post. `fetch()` calls are unaffected; they send the real origin.
+- **Who it hit:** browsers that had signed in with Google before (they have `cc_session`). The earlier Chrome check used a fresh browser, where the CSRF check never runs.
+### Fix
+- `csrfProtection` lets `POST /gate` through. That route does nothing with the session: it only issues the gate cookie, and only for the right password, so a forged post gains nothing. Every other route keeps the check.
+### Verified
+- **New test:** a session cookie plus `Origin: null` on `POST /gate` returns 303 with the cookie, while `POST /api/sessions` with the same headers is still 403. Against the old code the test fails with "expected 403 to be 303".
+- **Chrome** against a local production run with a session cookie already set: the form post's `Origin` header was `null`, and the gate let the browser through to *Your sessions*.
+- **Full run:** `pnpm turbo build test` passes 22/22 (API 236). `pnpm e2e` passes 24/24.
