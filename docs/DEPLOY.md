@@ -2,10 +2,11 @@
 
 One Lightsail instance runs the whole stack with Docker Compose: Postgres, Redis, the API, nginx (the web app) and
 [Caddy](https://caddyserver.com) in front. Caddy is the only thing reachable from the internet. It gets and renews the
-HTTPS certificate for **crowdchess.himanshusb.in** and asks for a shared password before serving anything.
+HTTPS certificate for **crowdchess.himanshusb.in** and lets a request through only with the gate cookie. Visitors get that
+cookie by entering a shared username and password once on a small sign-in page (`/gate`); it lasts 30 days.
 
 ```
-browser ──HTTPS──▶ Caddy (80/443, password gate) ──▶ nginx (web app, /api, /ws) ──▶ API ──▶ Postgres, Redis
+browser ──HTTPS──▶ Caddy (80/443, gate cookie check) ──▶ nginx (web app, /api, /ws) ──▶ API ──▶ Postgres, Redis
                                                                                  └──▶ Lichess, Google/YouTube (outgoing)
 ```
 
@@ -18,7 +19,7 @@ browser ──HTTPS──▶ Caddy (80/443, password gate) ──▶ nginx (web 
 - **Gather these values:**
   - The Lichess **bot** account's API token (scope `bot:play`).
   - The Google OAuth client id and secret you already use. The same client works for production.
-  - A gate password to share with the judges. You never type it into a file; only its hash is stored.
+  - A gate password to share with the judges: at least 12 characters.
 - **Commands below:** they run on your laptop or on the server, as noted. `ubuntu` is the default user on Lightsail's Ubuntu image.
 
 ## 2. Create the instance (Lightsail console)
@@ -117,25 +118,11 @@ anything missing.
 | Setting | Value |
 | --- | --- |
 | `SITE_DOMAIN`, `GATE_USER`, `CORS_ORIGINS`, the four `*_REDIRECT_URI` | already filled in for `crowdchess.himanshusb.in` and `mikhail_tal` |
-| `GATE_PASSWORD_HASH` | see below; keep the single quotes |
+| `GATE_PASSWORD` | the password you share with the judges, 12+ characters (e.g. `openssl rand -base64 18`) |
 | `JWT_SECRET`, `ENCRYPTION_KEY` | each from `openssl rand -hex 32` |
 | `POSTGRES_PASSWORD` | `openssl rand -hex 24`. Set it **before the first start**: Postgres keeps the password it was created with. |
 | `LICHESS_BOT_TOKEN` | the bot account's token |
 | `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET` | your Google OAuth client |
-
-**The gate password hash.** Run this; it asks for the password twice and prints a hash starting with `$2a$14$`:
-
-```bash
-docker run --rm -it caddy:2-alpine caddy hash-password
-```
-
-Paste the hash into `.env.prod` inside single quotes:
-
-```
-GATE_PASSWORD_HASH='$2a$14$...'
-```
-
-Without the quotes, the `$` signs would be read as variables.
 
 `.env.prod` is git-ignored. Keep a copy somewhere safe, such as a password manager. Losing `ENCRYPTION_KEY` means every streamer has to connect YouTube again.
 
@@ -175,7 +162,7 @@ If the API keeps restarting, read why:
 
 **Smoke test** in a browser at <https://crowdchess.himanshusb.in>:
 
-1. The browser asks for a username and password. Enter `mikhail_tal` and the gate password.
+1. The CrowdChess gate page asks for a username and password. Enter `mikhail_tal` and the gate password. You won't be asked again in this browser for 30 days.
 2. **Continue with Google** takes you through Google and back to *Your sessions*, with your name in the header.
 3. **Start a new session → Verify with Lichess** with your streamer account (not the bot). Setup then shows `Account: <you>`.
 4. The channel is listed. Pick the live stream, configure, then **Create and start**. The dashboard says to challenge the bot.
@@ -190,7 +177,7 @@ If the API keeps restarting, read why:
 | Logs | `./infra/deploy/prod.sh logs -f api` (or `caddy`, `web`) |
 | Deploy new code | `git pull && ./infra/deploy/prod.sh up -d --build && docker image prune -f` |
 | Change a setting | edit `.env.prod`, then `./infra/deploy/prod.sh up -d` (recreates only what changed) |
-| Change the gate password | new hash into `GATE_PASSWORD_HASH`, then `./infra/deploy/prod.sh up -d caddy` |
+| Change the gate password | edit `GATE_PASSWORD`, then `./infra/deploy/prod.sh up -d api` (everyone must enter the new one) |
 | Restart one service | `./infra/deploy/prod.sh restart api` |
 | Stop everything | `./infra/deploy/prod.sh stop` (the instance is still billed) |
 
@@ -217,7 +204,11 @@ crontab -e
 
 ## 10. What's protected, and how
 
-- **Password gate:** everything (pages, API, OAuth return pages) asks for the shared password at Caddy, except the WebSocket `/ws`, which browsers don't reliably send the password with. `/ws` instead needs a signed-in session cookie (Google sign-in, behind the gate) and refuses pages from other sites (close code 4403).
+- **Password gate:** for every request Caddy asks the API whether the visitor has a valid gate cookie.
+  - **Without it:** pages redirect to `/gate`, and API calls get a 401.
+  - **Signing in at `/gate`:** the right username and password give a signed, HttpOnly, Secure cookie for 30 days. Changing the password ends all of them.
+  - **Guessing:** wrong attempts are limited to 20 a minute per address and audited.
+  - **The one exception:** `/ws` (live updates) isn't checked by the gate. It needs a signed-in session, which only Google sign-in behind the gate gives, and it refuses pages from other sites (close code 4403).
 - **Production checks:**
   - The API refuses to start without its secrets.
   - The session cookie is `Secure`, HttpOnly and SameSite=Lax.
@@ -231,7 +222,8 @@ crontab -e
 | Symptom | Likely cause |
 | --- | --- |
 | Caddy logs "challenge failed" / no certificate | DNS doesn't point at the static IP yet, or port 80/443 is closed in the Lightsail firewall. Fix, then `./infra/deploy/prod.sh restart caddy`. Repeated failures can hit Let's Encrypt's rate limit for an hour. |
-| Browser keeps asking for the password | Wrong password, or the hash in `.env.prod` lost its single quotes |
+| The gate page keeps saying the password doesn't match | `GATE_USER`/`GATE_PASSWORD` in `.env.prod` differ from what you type. After editing, run `./infra/deploy/prod.sh up -d api` |
+| Every page answers 503 "site password is not configured" | `GATE_PASSWORD` is empty in `.env.prod` |
 | API restarting | a required setting is missing or too short; `logs api` names it |
 | Google: `redirect_uri_mismatch` | the `https://crowdchess.himanshusb.in/oauth/...` URIs aren't on the OAuth client (section 7) |
 | Google: "access blocked" / app not verified | the Google account isn't a test user on the consent screen |

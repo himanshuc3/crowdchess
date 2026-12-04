@@ -53,10 +53,18 @@ export const EnvSchema = z.object({
   JWT_SECRET: optionalString,
   /** "true" enables the development sign-in. Never honoured in production. */
   ALLOW_DEV_LOGIN: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).default('false')).transform((v) => v === 'true'),
+  /**
+   * The shared password gate in front of the whole site (production behind Caddy). Unset: no gate.
+   * Visitors enter GATE_USER and GATE_PASSWORD once on /gate and get a signed cookie for 30 days.
+   */
+  GATE_USER: optionalString,
+  GATE_PASSWORD: optionalString,
   /** How many reverse proxies sit in front of the API (1 behind the bundled nginx). Unset: trust none. */
   TRUST_PROXY: z.preprocess(emptyToUndefined, z.coerce.number().int().min(0).max(10).optional()),
 }).superRefine((env, ctx) => {
+  if (env.GATE_PASSWORD && !env.GATE_USER) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['GATE_USER'], message: 'is required when GATE_PASSWORD is set' })
   if (env.NODE_ENV !== 'production') return
+  if (env.GATE_PASSWORD && env.GATE_PASSWORD.length < 12) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['GATE_PASSWORD'], message: 'must be at least 12 characters in production' })
   for (const variable of PRODUCTION_REQUIRED) {
     if (!env[variable]) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [variable], message: 'is required in production' })
   }

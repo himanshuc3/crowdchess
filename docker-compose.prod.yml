@@ -4,8 +4,8 @@
 #
 # What changes compared with the development stack:
 #   - Caddy is the only thing reachable from outside (ports 80 and 443). It gets the HTTPS
-#     certificate for SITE_DOMAIN automatically and asks for the shared password (GATE_USER and
-#     GATE_PASSWORD_HASH) before anything else is served.
+#     certificate for SITE_DOMAIN automatically, and lets a request through only with the gate
+#     cookie, which visitors get by entering GATE_USER and GATE_PASSWORD once on /gate.
 #   - No other port is published: Postgres, Redis, the API and nginx are reachable only inside the
 #     compose network.
 #   - The API runs with NODE_ENV=production (required settings checked at start, Secure cookie) and
@@ -24,6 +24,8 @@ services:
       NODE_ENV: production
       TRUST_PROXY: 2
       ALLOW_DEV_LOGIN: 'false'
+      GATE_USER: ${GATE_USER:?set GATE_USER in .env.prod}
+      GATE_PASSWORD: ${GATE_PASSWORD:?set GATE_PASSWORD in .env.prod}
 
   web:
     ports: !reset []
@@ -33,13 +35,12 @@ services:
     restart: unless-stopped
     depends_on:
       web: { condition: service_healthy }
+      api: { condition: service_healthy }
     ports:
       - '80:80'
       - '443:443'
     environment:
       SITE_DOMAIN: ${SITE_DOMAIN:?set SITE_DOMAIN in .env.prod}
-      GATE_USER: ${GATE_USER:?set GATE_USER in .env.prod}
-      GATE_PASSWORD_HASH: ${GATE_PASSWORD_HASH:?set GATE_PASSWORD_HASH in .env.prod}
     volumes:
       - ./infra/docker/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data # certificates: keep this volume, or Let's Encrypt limits may bite on redeploys

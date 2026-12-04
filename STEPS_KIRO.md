@@ -1692,3 +1692,38 @@ A local production run under a separate project name, with `SITE_DOMAIN=localhos
 ### Learnings
 - **WebSocket behind the password:** with `basic_auth` on `/ws`, Chrome's WebSocket got 1006 (refused with 401): it did not resend the cached password on the upgrade. `/ws` is therefore exempt from the gate. It still requires a session cookie, which can only come from Google sign-in behind the gate, plus an allowed Origin.
 - **Shared network name:** `networks: crowdchess: name: crowdchess` made the dev stack and the production check share one network. The name `api` then resolved to either stack's API, so the WebSocket randomly hit the dev API, whose `CORS_ORIGINS` differ, and got 4403. Removing the fixed name fixed it. Existing dev containers need one `docker compose up -d --force-recreate` to move to the new network.
+
+## Follow-up: password gate as a sign-in page with a cookie
+With Caddy's `basic_auth`, the browser asked for the password again and again: on requests that got a 401 without the saved credentials, and around redirects. Caddy also checked a bcrypt hash on every request, which is slow on a burstable CPU. Now visitors enter the username and password once on a page and get a cookie.
+### Steps
+- **`apps/api/src/gate/`** (new):
+  - `GateService` is enabled when `GATE_PASSWORD` is set. Credentials are compared through fixed-length digests in constant time.
+  - The cookie `cc_gate` holds `exp.signature`. The signature is an HMAC, with a key derived from `JWT_SECRET`, over the expiry and a fingerprint of user and password. It lasts 30 days, and changing the password invalidates every cookie.
+  - `safeNext()` only allows same-site paths.
+  - `GateController`:
+    - `GET /gate` is a small HTML page with its own CSP and no scripts.
+    - `POST /gate` takes a form, uses the `auth` rate limit (20/min per address) and audits `gate.failed`/`gate.passed`. On success it sets an HttpOnly, SameSite=Lax cookie (Secure in production) and redirects 303 to `next`.
+    - `GET /api/gate/check` answers Caddy's `forward_auth`: 200 with a valid cookie, otherwise a 302 to `/gate?next=…` for page requests, or 401 for `/api/*` and non-GET. It returns 503 if no gate is configured (fail closed) and isn't rate-limited (new `@NoRateLimit()`).
+- **Config:** `GATE_USER` and `GATE_PASSWORD`. A user is required when a password is set, and production needs 12+ characters.
+- **Caddyfile:** `basic_auth` is replaced by `forward_auth` to `api:3001/api/gate/check` for everything except `/gate` and `/ws`.
+- **nginx:** `location = /gate` goes to the API.
+- **Production compose:** the API gets `GATE_USER` and `GATE_PASSWORD`; Caddy waits for the API to be healthy.
+- **`.env.prod.example`:** `GATE_PASSWORD` (plaintext, like the other secrets) replaces `GATE_PASSWORD_HASH`.
+- **Docs:** `docs/DEPLOY.md` updated. Also fixed a stale Ant Design comment in `security-headers.conf`.
+### Verified
+- **API tests (21) and config tests (18):**
+  - The page, its CSP and escaping.
+  - Right credentials give a cookie and a redirect to `next`. A wrong user, wrong password or empty fields get 401 and an audit entry.
+  - Guessing is rate-limited.
+  - The check: valid cookie → 200 for pages, API calls and the OAuth return page. No cookie → 302 to the gate with `next`, or 401 for API calls and POSTs. A tampered, extended, expired or foreign cookie is refused, and a password change ends old cookies.
+  - The check isn't counted by the rate limiter. It returns 503 without a configured gate, and the cookie is Secure in production.
+  - `safeNext` rejects other sites, `//`, backslashes and the gate itself.
+- **Local production run** (Caddy on `localhost`):
+  - **Without the cookie:** `/sessions?x=1` redirects 302 to `/gate?next=%2Fsessions%3Fx%3D1`, and `/api/health` returns 401.
+  - **At the gate:** a wrong password gets 401. The right one gets a 303 back to `/sessions` and a Secure cookie expiring in 30 days.
+  - **With the cookie:** `/`, `/api/health` and `/oauth/google` work. HTTP redirects to HTTPS.
+- **Chrome:**
+  - Opening `/sessions` lands on the gate. A wrong password shows the message, and the right one returns to `/sessions`.
+  - 39 responses across navigation and a reload had **0** password prompts. The WebSocket reached the API (4401, no session).
+  - A new browser lands on the gate.
+- **Full run:** `pnpm turbo build test` passes 22/22 (API 235). `pnpm e2e` passes 24/24.

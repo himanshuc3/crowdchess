@@ -10,6 +10,7 @@ import { DomainExceptionFilter } from './common/domain-exception.filter.js'
 import { EventsModule } from './events/events.module.js'
 import { GameModule } from './game/game.module.js'
 import { RealtimeModule } from './gateway/realtime.module.js'
+import { GateModule } from './gate/gate.module.js'
 import { HealthModule } from './health/health.module.js'
 import { LichessModule } from './lichess/lichess.module.js'
 import { OrchestratorModule } from './orchestrator/orchestrator.module.js'
@@ -73,6 +74,7 @@ export class AppModule {
         YoutubeModule,
         RealtimeModule,
         HealthModule,
+        GateModule,
       ],
       providers: [
         { provide: APP_CONFIG, useValue: options.config },

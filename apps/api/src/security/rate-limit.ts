@@ -26,6 +26,11 @@ export const RATE_LIMIT_PREFIX = Symbol('RATE_LIMIT_PREFIX')
 
 const KEY = 'rate-limit-policy'
 export const RateLimit = (name: PolicyName) => SetMetadata(KEY, name)
+/**
+ * For an internal, cheap endpoint that the reverse proxy calls on every request (the gate check):
+ * counting those would use up visitors' allowance for nothing.
+ */
+export const NoRateLimit = () => SetMetadata(KEY, 'none')
 
 /**
  * Applies a per-caller limit to every route. The caller is the signed-in user when the request
@@ -55,7 +60,9 @@ export class RateLimitGuard implements CanActivate {
     if (context.getType() !== 'http') return true
     const http = context.switchToHttp()
     const req = http.getRequest<Request>()
-    const name = this.reflector.getAllAndOverride<PolicyName | undefined>(KEY, [context.getHandler(), context.getClass()]) ?? 'default'
+    const chosen = this.reflector.getAllAndOverride<PolicyName | 'none' | undefined>(KEY, [context.getHandler(), context.getClass()])
+    if (chosen === 'none') return true
+    const name: PolicyName = chosen ?? 'default'
     const policy = this.policies[name]
     const userId = this.auth.verify(this.auth.tokenFromRequest(req))
     const caller = userId ? `user:${userId}` : `ip:${req.ip ?? 'unknown'}`

@@ -164,6 +164,29 @@ describe('loadConfig', () => {
     })
   })
 
+  it('needs GATE_USER with GATE_PASSWORD, and a 12+ character password in production', () => {
+    expect(loadConfig(VALID).GATE_PASSWORD).toBeUndefined()
+    expect(issuesFor({ ...VALID, GATE_PASSWORD: 'long-enough-password' }).map((i) => i.variable)).toEqual(['GATE_USER'])
+    expect(loadConfig({ ...VALID, GATE_USER: 'mikhail_tal', GATE_PASSWORD: 'short' }).GATE_USER).toBe('mikhail_tal') // fine outside production
+    const production = {
+      ...VALID,
+      NODE_ENV: 'production',
+      JWT_SECRET: 'j'.repeat(32),
+      ENCRYPTION_KEY: 'e'.repeat(32),
+      LICHESS_BOT_TOKEN: 't',
+      LICHESS_REDIRECT_URI: 'https://x.example/oauth/lichess',
+      YOUTUBE_CLIENT_ID: 'id',
+      YOUTUBE_CLIENT_SECRET: 's',
+      YOUTUBE_REDIRECT_URI: 'https://x.example/oauth/youtube',
+      GOOGLE_SIGNIN_REDIRECT_URI: 'https://x.example/oauth/google',
+      GATE_USER: 'mikhail_tal',
+    }
+    const issues = issuesFor({ ...production, GATE_PASSWORD: 'SHORTPASS' })
+    expect(issues.map((i) => i.variable)).toEqual(['GATE_PASSWORD'])
+    expect(JSON.stringify(issues)).not.toContain('SHORTPASS')
+    expect(loadConfig({ ...production, GATE_PASSWORD: 'twelve-chars-ok' }).GATE_PASSWORD).toBe('twelve-chars-ok')
+  })
+
   it('reads ALLOW_DEV_LOGIN as a boolean, off by default', () => {
     expect(loadConfig(VALID).ALLOW_DEV_LOGIN).toBe(false)
     expect(loadConfig({ ...VALID, ALLOW_DEV_LOGIN: 'true' }).ALLOW_DEV_LOGIN).toBe(true)
