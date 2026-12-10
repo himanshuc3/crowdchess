@@ -65,6 +65,11 @@
   --board-dark: #8a7556;
   --board-light: #d9cdb4;
   --board-last: #e9d98c; /* squares of the last move */
+
+  /* Kiro's logo (footer credit), in Kiro's own colours */
+  --kiro: #9046ff;
+  --kiro-ghost: #ffffff;
+  --kiro-eyes: #000000;
 }
 
 @theme inline {
@@ -78,6 +83,9 @@
   --color-main-foreground: var(--main-foreground);
   --color-border: var(--border);
   --color-track: var(--track);
+  --color-kiro: var(--kiro);
+  --color-kiro-ghost: var(--kiro-ghost);
+  --color-kiro-eyes: var(--kiro-eyes);
   --color-ring: var(--ring);
   --color-overlay: var(--overlay);
   --color-tone-info: var(--tone-info);

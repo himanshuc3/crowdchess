@@ -1,5 +1,5 @@
 import { QueryClient } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -53,6 +53,21 @@ describe('the signed-in header', () => {
     expect(calls).toContain('POST /api/auth/logout')
     await waitFor(() => expect(screen.getAllByRole('button', { name: 'Continue with Google' })[0]).toBeInTheDocument())
     expect(screen.queryByTestId('account')).not.toBeInTheDocument()
+  })
+
+  it('ends the header with a link to the repository on GitHub, and credits Kiro and the author in the footer', async () => {
+    renderAt('/dashboard/550e8400-e29b-41d4-a716-446655440000')
+    const header = await screen.findByRole('banner')
+    await within(header).findByRole('button', { name: 'Sign out' })
+    const github = within(header).getByRole('link', { name: 'CrowdChess on GitHub' })
+    expect(github).toHaveAttribute('href', 'https://github.com/himanshuc3/crowdchess')
+    expect(github).toHaveAttribute('target', '_blank')
+    expect(github.textContent).toBe('') // the mark alone
+    expect(within(header).getAllByRole('link').at(-1)).toBe(github) // the rightmost item
+    const footer = screen.getByRole('contentinfo')
+    expect(footer).toHaveTextContent(/Made with\s*by Himanshu/)
+    expect(within(footer).getByRole('img', { name: 'Kiro' })).toBeInTheDocument()
+    expect(within(footer).getByRole('link', { name: 'Himanshu' })).toHaveAttribute('href', 'https://himanshusb.in')
   })
 
   it('links the brand to the home page', async () => {

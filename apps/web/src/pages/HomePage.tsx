@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ApiError } from '@/api/client'
 import { Brand } from '@/components/BrandMark'
+import { GithubLink } from '@/components/GithubLink'
+import { SiteFooter } from '@/components/SiteFooter'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { GoogleIcon } from '@/home/GoogleIcon'
@@ -41,22 +43,25 @@ export function HomePage() {
   const start = () => (signedIn ? navigate('/setup') : signIn())
 
   return (
-    <div className="nb-root">
-      <header className="mx-auto flex w-full max-w-[1280px] items-center justify-between px-6 py-5 md:px-10">
+    <div className="nb-root flex flex-col">
+      <header className="mx-auto flex w-full max-w-[1280px] flex-wrap items-center justify-between gap-3 px-6 py-5 md:px-10">
         <Brand />
-        {signedIn ? (
-          <Button variant="neutral" size="lg" className="font-semibold" onClick={() => navigate('/sessions')}>
-            Your sessions
-          </Button>
-        ) : (
-          <Button variant="neutral" size="lg" className="font-semibold" onClick={signIn} disabled={busy}>
-            <GoogleIcon className="size-5" />
-            Continue with Google
-          </Button>
-        )}
+        <div className="flex items-center gap-3">
+          {signedIn ? (
+            <Button variant="neutral" size="lg" className="font-semibold" onClick={() => navigate('/sessions')}>
+              Your sessions
+            </Button>
+          ) : (
+            <Button variant="neutral" size="lg" className="font-semibold" onClick={signIn} disabled={busy}>
+              <GoogleIcon className="size-5" />
+              Continue with Google
+            </Button>
+          )}
+          <GithubLink size="lg" />
+        </div>
       </header>
 
-      <main className="mx-auto w-full max-w-[1280px] px-6 pb-16 md:px-10">
+      <main className="mx-auto w-full max-w-[1280px] flex-1 px-6 pb-16 md:px-10">
         <section className="grid items-center gap-12 py-10 lg:grid-cols-2 lg:gap-16 lg:py-16">
           <div className="max-w-xl">
             <p className="mb-6 text-sm font-semibold uppercase tracking-[0.12em] text-main">For YouTube streamers</p>
@@ -93,6 +98,7 @@ export function HomePage() {
           ))}
         </section>
       </main>
+      <SiteFooter className="max-w-[1280px] md:px-10" />
     </div>
   )
 }

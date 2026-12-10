@@ -64,6 +64,21 @@ describe('home page', () => {
     expect(steps).toHaveTextContent('Connect your stream')
   })
 
+  it('ends the header with a link to the repository on GitHub, and credits Kiro and the author in the footer', async () => {
+    renderHome()
+    await screen.findByRole('heading', { level: 1 })
+    const github = within(header()).getByRole('link', { name: 'CrowdChess on GitHub' })
+    expect(github).toHaveAttribute('href', 'https://github.com/himanshuc3/crowdchess')
+    // After the sign-in button, as the header's last item.
+    const signIn = within(header()).getByRole('button', { name: 'Continue with Google' })
+    expect(signIn.compareDocumentPosition(github) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(github.nextElementSibling).toBeNull()
+    const footer = screen.getByRole('contentinfo')
+    expect(footer).toHaveTextContent(/Made with\s*by Himanshu/)
+    expect(within(footer).getByRole('img', { name: 'Kiro' })).toBeInTheDocument()
+    expect(within(footer).getByRole('link', { name: 'Himanshu' })).toHaveAttribute('href', 'https://himanshusb.in')
+  })
+
   it.each([
     ['the header', header],
     ['the page', main],
